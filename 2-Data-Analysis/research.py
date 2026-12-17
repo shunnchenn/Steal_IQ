@@ -10,7 +10,11 @@ and 5-Public-Baselines.
   §7  learner choice: logistic vs splines vs boosted trees .................. algo
   §8-9 v16: + pitch type + base, tuning, weights, forward test, checks ...... v16, v16checks
   §10 the public standard vs this model; speed season by season ............. baselines, speed
-  §11-12 runner jump speed vs pitcher time; prior delivery (option b) ....... jump, prior
+  §11-12 runner jump speed vs pitcher time; the pitcher's earlier delivery .... jump, prior
+  §13 expected ground gained: forecasting the jump before the pitch ......... expground
+  §14 steal success by count, steals of second ............................... counts
+  §15 pitch velocity and location in the success model ...................... pitchloc
+  §16 disengagements; Statcast's caught-stealing model as a benchmark ...... disengage, statcastcs
 """
 from core import *  # noqa: F401,F403  (paths, loaders, shared models; see core.py)
 
@@ -24,7 +28,7 @@ from core import *  # noqa: F401,F403  (paths, loaders, shared models; see core.
 #
 # v12 adds those, in the order they were expected to pay off:
 #   1. battery/pitch   is_lhp, pitch_class, bat_side_r   (MLB play-by-play, joined on play_id)
-#   2. count+situation balls, strikes, outs, inning (score_diff removed v16 QA: it is the END-of-PA score)
+#   2. count+situation balls, strikes, outs, inning (not the score: the feed gives the score AFTER the plate appearance)
 #   3. catcher arm     pop time to 2B, max-effort arm strength, exchange time (Savant poptime)
 #
 # v11 is untouched and still the source of the published Steal+/Burst metrics. This section only
@@ -37,15 +41,24 @@ from core import *  # noqa: F401,F403  (paths, loaders, shared models; see core.
 # Inputs: the meta tables (leads + MLB-feed context), raw/poptime.csv (catcher arm), raw/DF_v7_SSSI.csv (runner season
 # skill), raw/Raw_Opportunities.csv.gz (v13: every pitch with a runner on 1B and 2B empty).
 
+# The two lead measurements the attempt models use: where the runner stood when the pitcher committed, and how
+# much ground he gained from there to release. Lead at release is left out because it is exactly their sum (R² 0.9999,
+# the residual is rounding); with all three in, the variance inflation factors ran to 9,532 and XGBoost split the
+# importance between them at random. Dropping it costs 0.0014 AUROC.
+LEAD_FEATS = ["lead_at_firstmove_ft", "gain_to_release_ft"]
+# The runner's season skill. Jump time is left out because it measures what sprint speed measures (r −0.59, and
+# r +0.71 with bolts), which pushed sprint speed's variance inflation factor to 16.8; without it the maximum is 6.6 and
+# AUROC rises from 0.7820 to 0.7829. Jump time is still on the player card.
+RUNNER_FEATS = ["sprint_speed", "accel_gap", "primary_lead", "lead_gain", "bolts"]
 # pc_fastball is the REFERENCE category and is deliberately omitted: the three pitch-class dummies
 # sum to 1 on 99.94% of rows (only 7 "unknown" codes), so carrying all three is the dummy-variable
 # trap — it put a VIF of 561 on pc_fastball. Two dummies + an implicit fastball baseline encode the
 # same information without the dependency.
 BATTERY_FEATS   = ["is_lhp", "bat_side_r", "pc_breaking", "pc_offspeed"]
-# score_diff is NOT used anywhere (v16 QA): Raw_Attempt_Context's score comes from the feed's play.result, which is
+# score_diff is NOT used anywhere: Raw_Attempt_Context's score comes from the feed's play.result, which is
 # the score AFTER the plate appearance, so it can include runs scored after the steal attempt (verified on a live
 # game feed; successful steals averaged +0.13 runs). Removing it: v12 AUROC 0.7829 -> 0.7820, v13 0.7797 -> 0.7392. A
-# clean start-of-PA score (DF_v16_v12/v13_score_audit.csv) does as well as the leaky one, so the leak did not inflate
+# clean start-of-PA score (v16_score_audit_v12.csv and _v13.csv) does as well as the leaky one, so the leak did not inflate
 # either engine; v13 loses real game-state signal until a clean start-of-PA score is scraped for every row.
 SITUATION_FEATS = ["balls", "strikes", "outs", "inning", "ahead_in_count"]
 # what actually ships: the post-pitch count columns are dropped (see v12_load()); outs and inning are pre-pitch.
@@ -61,7 +74,7 @@ def v12_load() -> tuple[pd.DataFrame, np.ndarray]:
     df["base_is_3b"] = (df["base"].astype(str) == "3B").astype(int)
 
     sssi = pd.read_csv(RAW / "DF_v7_SSSI.csv")
-    keep = ["runner_id", "season"] + [c for c in PA_RUNNER_FEATS if c in sssi.columns]
+    keep = ["runner_id", "season"] + [c for c in RUNNER_FEATS if c in sssi.columns]
     df = df.merge(sssi[keep].drop_duplicates(["runner_id", "season"]),
                   on=["runner_id", "season"], how="left")
 
@@ -101,7 +114,7 @@ def _splits(df, y, split: str, seed: int):
               (predicting a season you have not seen) and the only one immune to the season
               aggregates in the feature set leaking backwards.
     """
-    from sklearn.model_selection import StratifiedKFold, GroupKFold
+    from sklearn.model_selection import GroupKFold
     if split == "random":
         yield from StratifiedKFold(5, shuffle=True, random_state=seed).split(df, y)
     elif split == "group":
@@ -121,8 +134,7 @@ def v12_evaluate(df: pd.DataFrame, y: np.ndarray, feats: list[str], catcher_enc:
     """Pooled out-of-fold AUROC / AUPRC / Brier under a chosen validation regime. Catcher
     tendency, when used, is encoded with an inner fold so no row ever sees its own outcome
     (the v11 leak, fixed)."""
-    from sklearn.model_selection import StratifiedKFold
-    from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss
+    from sklearn.metrics import average_precision_score
     from xgboost import XGBClassifier
 
     feats = [f for f in feats if f in df.columns]
@@ -186,10 +198,10 @@ def run_v12():
           f"pitch context matched on {matched*100:.1f}% | "
           f"catcher arm on {df['pop_2b_sba'].notna().mean()*100:.1f}%")
 
-    base = PA_LEAD_FEATS + ["base_is_3b"] + [c for c in PA_RUNNER_FEATS if c in df.columns]
-    # SHIP_FEATS drops the post-pitch count (see the caveat in v12_load()): balls/strikes arrive
-    # after the pitch, so they are not what a coach sees, and they are worth +0.0002. outs /
-    # inning are pre-pitch and stay; score_diff is the end-of-PA score and is excluded (v16 QA).
+    base = LEAD_FEATS + ["base_is_3b"] + [c for c in RUNNER_FEATS if c in df.columns]
+    # `ship` drops the count (see the caveat in v12_load()): these balls and strikes are recorded after the pitch,
+    # so they are not what a coach sees, and they are worth +0.0002. Outs and inning are known before the pitch and
+    # stay; score_diff is left out because it is the score after the plate appearance.
     ship = base + BATTERY_FEATS + SAFE_SITUATION_FEATS + ARM_FEATS
     ladder = [
         ("v11 baseline — leads + runner skill",        base,                                    False),
@@ -224,7 +236,7 @@ def run_v12():
                       "brier": round(m["brier"], 4), "n_scored": m["n_scored"]})
         print(f"  {split:8s} AUROC {m['auroc']:.4f} | AUPRC {m['auprc']:.4f} | "
               f"Brier {m['brier']:.4f} | n={m['n_scored']}")
-    pd.DataFrame(vrows).to_csv(res_path("DF_v12_Validation.csv"), index=False)
+    pd.DataFrame(vrows).to_csv(res_path("v12_validation.csv"), index=False)
 
     # ── calibration: does a stated probability mean what it says? ──
     # Assessed under BOTH regimes on purpose. In-distribution the model is well calibrated;
@@ -239,14 +251,14 @@ def run_v12():
         r = reliability(y, oof); r.insert(0, "split", split); rels.append(r)
         print(f"\ncalibration ({split}): max |predicted − observed| = {r['gap'].abs().max():.3f}, "
               f"mean gap {r['gap'].mean():+.4f}")
-    pd.concat(rels).to_csv(res_path("DF_v12_Calibration.csv"), index=False)
+    pd.concat(rels).to_csv(res_path("v12_calibration.csv"), index=False)
 
     rate = df.groupby("season")["y"].mean()
     print("league SB rate by season: " + " · ".join(f"{s} {v:.3f}" for s, v in rate.items()) +
           "  <- the environment is getting harder, which is what the forward gap reflects")
 
     out = pd.DataFrame(rows)
-    out.to_csv(res_path("DF_v12_AUC.csv"), index=False)
+    out.to_csv(res_path("v12_auroc_by_block.csv"), index=False)
 
     try:
         import matplotlib; matplotlib.use("Agg")
@@ -263,7 +275,7 @@ def run_v12():
         ax.set_title("v12 — what each added signal is worth, per attempt", fontsize=12)
         for i, v in enumerate(vals):
             ax.text(i, v + 0.0015, f"{v:.3f}", ha="center", fontweight="bold", fontsize=10.5)
-        plt.tight_layout(); plt.savefig(fig_path("Fig_v12_AUC.png"), dpi=160); plt.close()
+        plt.tight_layout(); plt.savefig(fig_path("Fig_v12_auroc_by_block.png"), dpi=160); plt.close()
 
         # the actual ROC curve for the shipped model, random AND forward — the gap between the two
         # curves IS the cost of not being allowed to see the future, drawn rather than just quoted
@@ -282,7 +294,7 @@ def run_v12():
         ax.legend(fontsize=9, frameon=False, loc="lower right")
         ax.set_xlim(0, 1); ax.set_ylim(0, 1)
         for sp_ in ("top", "right"): ax.spines[sp_].set_visible(False)
-        fig.tight_layout(); fig.savefig(fig_path("Fig_v12_ROC.png"), dpi=160, bbox_inches="tight")
+        fig.tight_layout(); fig.savefig(fig_path("Fig_v12_roc_curve.png"), dpi=160, bbox_inches="tight")
         plt.close(fig)
     except ImportError:
         pass
@@ -299,7 +311,7 @@ def run_v12():
 # ============================================================================
 # pc_fastball omitted as the reference category — the three dummies sum to 1 on 99.9% of rows, so
 # including all three is the dummy-variable trap (see BATTERY_FEATS above).
-# score_diff excluded (v16 QA): end-of-PA score, i.e. it can contain runs scored after this pitch. The opportunity
+# score_diff is left out: it is the score after the plate appearance, so it can contain runs scored after this pitch. The opportunity
 # table's balls/strikes/outs ARE pre-pitch (ingest.py opportunities records them before applying the event count).
 V13_SITUATION = ["balls", "strikes", "outs", "inning", "is_lhp", "bat_side_r",
              "pc_breaking", "pc_offspeed"]
@@ -356,8 +368,8 @@ def v13_load() -> tuple[pd.DataFrame, np.ndarray]:
 
 
 def v13_evaluate(df, y, feats, split="random", seed=42, return_pred=False):
-    from sklearn.model_selection import StratifiedKFold, GroupKFold
-    from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss
+    from sklearn.model_selection import GroupKFold
+    from sklearn.metrics import average_precision_score
     from xgboost import XGBClassifier
 
     feats = [f for f in feats if f in df.columns]
@@ -412,7 +424,7 @@ def run_v13():
         rows.append({"model": "v13 FULL", "split": split, **{k: round(v, 4) for k, v in m.items()}})
         print(f"  {split:8s} AUPRC {m['auprc']:.4f} (floor {m['base_rate']:.4f}) | "
               f"AUROC {m['auroc']:.4f} | Brier {m['brier']:.4f} | n={m['n_scored']:,}")
-    pd.DataFrame(rows).to_csv(res_path("DF_v13_Attempt.csv"), index=False)
+    pd.DataFrame(rows).to_csv(res_path("v13_attempt_decision.csv"), index=False)
 
     # ── the diagnostic this model exists for: the selection effect, without a model ──
     # SPEED BINS, DEFINED. Quintiles of the OPPORTUNITY population — every pitch with a runner on
@@ -431,13 +443,13 @@ def run_v13():
     tab["share_of_opps_pct"] = (100 * tab["opportunities"] / len(df)).round(1)
     print("\nSPEED BINS — quintiles of the opportunity population (pitch-weighted, NOT MLB percentile):")
     print(tab.to_string())
-    tab.to_csv(res_path("DF_v13_SelectionEffect.csv"))
+    tab.to_csv(res_path("v13_selection_effect.csv"))
 
     pcts = [0, 5, 10, 25, 50, 75, 90, 95, 100]
     pct = pd.DataFrame({"percentile": pcts,
                         "sprint_speed_ftps": [round(float(np.percentile(
                             df["sprint_speed_all"].dropna(), p)), 1) for p in pcts]})
-    pct.to_csv(res_path("DF_v13_SpeedPercentiles.csv"), index=False)
+    pct.to_csv(res_path("v13_speed_percentiles.csv"), index=False)
     print("speed percentiles in this population (ft/s): " +
           " · ".join(f"p{r.percentile}={r.sprint_speed_ftps}" for r in pct.itertuples()))
 
@@ -449,7 +461,7 @@ def run_v13():
 
     _, oof = v13_evaluate(df, y, V13_FEATS, split="forward", return_pred=True)
     rel = reliability(y, oof)
-    rel.to_csv(res_path("DF_v13_Calibration.csv"), index=False)
+    rel.to_csv(res_path("v13_calibration.csv"), index=False)
     print(f"\ncalibration (forward): max |predicted − observed| = {rel['gap'].abs().max():.4f}")
 
     try:
@@ -462,7 +474,7 @@ def run_v13():
         ax.set_title("Runners self-select: who even tries to steal (2023–2026)", fontsize=12)
         for i, v in enumerate(t.values):
             ax.text(i, v + 0.03, f"{v:.2f}%", ha="center", fontweight="bold", fontsize=10)
-        plt.tight_layout(); plt.savefig(fig_path("Fig_v13_Attempt.png"), dpi=160); plt.close()
+        plt.tight_layout(); plt.savefig(fig_path("Fig_v13_attempt_decision.png"), dpi=160); plt.close()
     except ImportError:
         pass
     return rows
@@ -480,7 +492,7 @@ def run_v13():
 #      intercepts (statsmodels variational Bayes), and speed-band stability.
 #
 # Rows: exactly run_success_model()'s preprocessing (asserted to reproduce n and the shipped coefficients). Writes
-# results/4-Studies/DF_add_speed_suppression.csv, DF_add_delivery_beta.csv, DF_add_meta.json and two figures.
+# results/4-Studies/study_speed_suppression.csv, study_delivery_time.csv, study_powers_summary.json and two figures.
 
 POWERS_SPEED = {"v1 (Jan 2026)": (0.130, 0.036), "v2 (Aug 2026)": (0.18, 0.04)}   # SB-success speed, Table 1
 SPECS = {"M0": ["sprint_speed"],
@@ -490,7 +502,7 @@ SPECS = {"M0": ["sprint_speed"],
 
 
 def shipped_coefs() -> dict:
-    sm_ = pd.read_csv(res_path("DF_success_model.csv"))
+    sm_ = pd.read_csv(res_path("success_model.csv"))
     return {r.term: float(r.coefficient) for r in sm_.itertuples() if r.term in ["intercept"] + F4}
 
 
@@ -541,14 +553,11 @@ def suppression(at, n_boot=1000, seed=0):
     point = dict(a=a, indirect=a * b_gain, direct=direct, total=total, share=-(a * b_gain) / direct)
 
     # runner-clustered bootstrap
-    rng = np.random.default_rng(seed)
-    groups = at.groupby("runner_id").indices; keys = np.array(list(groups))
     X1 = sm.add_constant(at[SPECS["M1"]].values); X2 = sm.add_constant(at[SPECS["M2"]].values)
     XA = sm.add_constant(at[["sprint_speed", "lead_at_firstmove_ft", "pop_faced"]].values)
     y, g = at.y.values, at.gain_to_release_ft.values
     boot = []
-    for _ in range(n_boot):
-        idx = np.concatenate([groups[k] for k in rng.choice(keys, len(keys))])
+    for idx in cluster_bootstrap(at.runner_id, n_boot, seed):
         p1 = sm.Logit(y[idx], X1[idx]).fit(disp=0, start_params=fits["M1"].params).params
         p2 = sm.Logit(y[idx], X2[idx]).fit(disp=0, start_params=fits["M2"].params).params
         pa = np.linalg.lstsq(XA[idx], g[idx], rcond=None)[0]
@@ -598,7 +607,7 @@ def suppression(at, n_boot=1000, seed=0):
                                  beta_speed=f.params[1], se_cluster_runner=f.bse[1],
                                  ci_lo=ci(f.params[1], f.bse[1])[0], ci_hi=ci(f.params[1], f.bse[1])[1]))
     out = pd.DataFrame(rows)
-    out.to_csv(res_path("DF_add_speed_suppression.csv"), index=False)
+    out.to_csv(res_path("study_speed_suppression.csv"), index=False)
     return out, B, fits
 
 
@@ -637,7 +646,7 @@ def fig_suppression(out):
                  fontsize=11, fontweight="bold", color="#0C2340")
     ax.set_xlim(-0.02, 0.44)
     ax.legend(fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=1, frameon=False)
-    fig.tight_layout(); fig.savefig(fig_path("Fig_add_speed_suppression.png")); plt.close(fig)
+    fig.tight_layout(); fig.savefig(fig_path("Fig_study_speed_suppression.png")); plt.close(fig)
 
 
 # ───────────────────────────── A. delivery time as a beta ─────────────────────────────
@@ -671,7 +680,6 @@ def delivery_beta(at):
     f1c = logit(d, ["delivery_10"], offset=d.offset.values, cluster="pitcher_id")
     add("D1 frozen 10k weights + delivery", f1, 1, d, "shipped coefficients fixed as offset; fits intercept + delivery", f1c)
     lr = 2 * (f1.llf - base.llf)
-    from scipy.stats import chi2
     lrp = chi2.sf(lr, 1)
     # D2 unfrozen refit on the subset
     f2 = logit(d, F4 + ["delivery_10"]); f2c = logit(d, F4 + ["delivery_10"], cluster="pitcher_id")
@@ -716,7 +724,7 @@ def delivery_beta(at):
     print(f"  ground gained per +0.1 s delivery: {a_d:+.3f} ft (SE {G.bse['delivery_10']:.3f}); "
           f"corr(delivery, gain) {ext['corr_delivery_gain']:+.3f}; frozen-intercept shift {base.params[0]:+.3f}")
     out = pd.DataFrame(rows)
-    pd.concat([out, pd.DataFrame([dict(model="_summary", **ext)])]).to_csv(res_path("DF_add_delivery_beta.csv"), index=False)
+    pd.concat([out, pd.DataFrame([dict(model="_summary", **ext)])]).to_csv(res_path("study_delivery_time.csv"), index=False)
     return out, ext, d
 
 
@@ -726,7 +734,7 @@ def fig_delivery(d, out, ext):
     fig, axs = plt.subplots(1, 2, figsize=(10, 4.2), dpi=160)
     # left: observed safe rate vs frozen-model expectation by delivery decile
     q = pd.qcut(d.delivery_s, 8, labels=False)
-    g = d.assign(q=q, pexp=1 / (1 + np.exp(-(d.offset + ext["frozen_intercept_shift"])))).groupby("q")
+    g = d.assign(q=q, pexp=expit(d.offset + ext["frozen_intercept_shift"])).groupby("q")
     x = g.delivery_s.mean(); obs = g.y.mean(); exp_ = g.pexp.mean(); nq = g.size()
     se = np.sqrt(obs * (1 - obs) / nq)
     ax = axs[0]
@@ -746,7 +754,7 @@ def fig_delivery(d, out, ext):
     ax.axvline(0, color="#999", lw=0.8)
     ax.set_xlabel("delivery-time coefficient (log-odds of SAFE per +0.1 s)\n95% CI, pitcher-clustered")
     ax.set_title("Delivery-time beta, five ways", fontsize=10.5, fontweight="bold", color="#0C2340")
-    fig.tight_layout(); fig.savefig(fig_path("Fig_add_delivery_beta.png")); plt.close(fig)
+    fig.tight_layout(); fig.savefig(fig_path("Fig_study_delivery_time.png")); plt.close(fig)
 
 
 def run_powers(n_boot=1000):
@@ -763,10 +771,10 @@ def run_powers(n_boot=1000):
     fig_delivery(d, dl, ext)
     json.dump({"verdict": verdict(sup), "shipped_reproduced": {k: round(v, 5) for k, v in rep.items()},
                "M2_mle": {k: float(fits['M2'].params[i + 1]) for i, k in enumerate(F4)}, "delivery": ext},
-              open(res_path("DF_add_meta.json"), "w"), indent=1, default=float)
+              open(res_path("study_powers_summary.json"), "w"), indent=1, default=float)
 
 
-# ════ 4. Pre-pitch: does the 2023 CV delivery profile help a model before the pitch? ══════════════════════════
+# ════ 4. Pre-pitch: does the 2023 video-timed delivery profile help a model before the pitch? ══════════════════════════
 # Does a pitcher's CV-timed delivery profile help a PRE-PITCH steal model?
 #
 # Before the pitch you know the runner's speed, his lead at first move and the catcher's pop time, but not the
@@ -828,11 +836,9 @@ def prepitch_evaluate(d: pd.DataFrame, tag: str, n_boot=1000, seed=0):
            for m, c in MODELS.items()}
     auc = {m: roc_auc_score(y, p) for m, p in oof.items()}
     # paired, pitcher-clustered bootstrap of each AUROC gain over P0 (same resample for every model)
-    rng, grp = np.random.default_rng(seed), d.groupby("pitcher_id").indices
-    keys = np.array(list(grp)); base = "P0 pre-pitch base"
+    base = "P0 pre-pitch base"
     gains = {m: [] for m in MODELS if m != base}
-    for _ in range(n_boot):
-        idx = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for idx in cluster_bootstrap(d.pitcher_id, n_boot, seed):
         if y[idx].min() == y[idx].max():
             continue
         a0 = roc_auc_score(y[idx], oof[base][idx])
@@ -868,8 +874,8 @@ def run_prepitch():
           f"forward rows 2024-26 against them: {len(fwd)} of {(at.season >= 2024).sum()}")
     rows = prepitch_evaluate(fwd, "forward 2024-26")
     rows += prepitch_evaluate(profiles(a23, cv, loo=True), "2023 leave-one-out")
-    pd.DataFrame(rows).to_csv(res_path("DF_add_prepitch.csv"), index=False)
-    print(f"wrote {res_path('DF_add_prepitch.csv')}")
+    pd.DataFrame(rows).to_csv(res_path("study_pre_pitch_delivery.csv"), index=False)
+    print(f"wrote {res_path('study_pre_pitch_delivery.csv')}")
 
 
 # ════ 5. Pre-pitch: which input moves P(safe) the most? ═══════════════════════════════════════════════════════
@@ -921,8 +927,6 @@ def run_needle(n_boot=1000, seed=0):
     auc = {k: roc_auc_score(y, v) for k, v in P.items()}
 
     # pitcher-clustered bootstrap: paired AUROC differences + refit of the all-six model for swings
-    rng, grp = np.random.default_rng(seed), d.groupby("pitcher_id").indices
-    keys = np.array(list(grp))
     X6 = sm.add_constant(d[allc].values); full = sm.Logit(y, X6).fit(disp=0)
     q10, q90, mu = d[allc].quantile(0.10), d[allc].quantile(0.90), d[allc].mean()
 
@@ -930,13 +934,12 @@ def run_needle(n_boot=1000, seed=0):
         out = {}
         for i, c in enumerate(allc):
             base = params[0] + sum(params[j + 1] * mu[x] for j, x in enumerate(allc) if x != c)
-            p = lambda v: 1 / (1 + np.exp(-(base + params[i + 1] * v)))
+            p = lambda v: expit(base + params[i + 1] * v)
             out[c] = 100 * (p(q90[c]) - p(q10[c]))
         return out
 
     diffs = {k: [] for k in P if k != "speed"}; sw = []
-    for _ in range(n_boot):
-        idx = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for idx in cluster_bootstrap(d.pitcher_id, n_boot, seed):
         a_speed, a_all = roc_auc_score(y[idx], P["speed"][idx]), roc_auc_score(y[idx], P["all6"][idx])
         for k in diffs:
             a = roc_auc_score(y[idx], P[k][idx])
@@ -974,7 +977,7 @@ def run_needle(n_boot=1000, seed=0):
                               auroc_all6_gain=auc["all6"] - auc["speed"], auroc_all6_gain_lo=ci(diffs["all6"])[0],
                               auroc_all6_gain_hi=ci(diffs["all6"])[1], vif_all6=vif(d, allc))])
     assert meta.vif_all6.iloc[0] < 10
-    pd.concat([out, meta]).to_csv(res_path("DF_add_needle.csv"), index=False)
+    pd.concat([out, meta]).to_csv(res_path("study_pre_pitch_inputs.csv"), index=False)
     pd.set_option("display.width", 250)
     print(out[["input", "alone_or_per_sd", "alone_auroc", "with_speed_gain", "all6_or_per_sd", "all6_swing_pp",
                "drop_one_loss"]].round(4).to_string())
@@ -1019,7 +1022,7 @@ def needle_fig(out, meta):
         a.spines[["top", "right"]].set_visible(False); a.grid(axis="x", color="#ecebe7", lw=0.6); a.set_axisbelow(True)
     fig.suptitle(f"{int(meta.n):,} attempts 2024-26 against {int(meta.pitchers)} pitchers with 2023 profiles. "
              "Grey = post-pitch reference, not available before the pitch.", fontsize=8, color=MUTED, x=0.01, ha="left")
-    fig.savefig(fig_path("Fig_add_needle.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_study_pre_pitch_inputs.png"), facecolor=SURF); plt.close(fig)
 
 
 # ════ 6. Pre-pitch with game context; pitch type thrown x game state ══════════════════════════════════════════
@@ -1035,7 +1038,7 @@ def needle_fig(out, meta):
 #         game state (outs, inning, pitcher hand, batter side, base)? Each cell reports the observed safe
 #         rate AND observed minus what the shipped 4-input model expects, so a pitch type that is stolen on more
 #         only because runners gain more ground on it does not look like a separate effect.
-# Writes results/4-Studies/DF_add_context_prepitch.csv, DF_add_pitchtype*.csv and figures/4-Studies/Fig_add_pitchtype.png.
+# Writes results/4-Studies/study_pre_pitch_context.csv, study_pitch_type*.csv and figures/4-Studies/Fig_study_pitch_type.png.
 
 # score_diff is NOT used: the feed's play.result score is AFTER the plate appearance, so it can include runs
 # scored after the steal attempt (QA, verified on a live game feed). Outs/inning/hands are pre-pitch.
@@ -1073,10 +1076,8 @@ def context_part1(n_boot=1000, seed=0):
              "Statcast profiles over base + context": ("Q3 base + context + Statcast pitcher profiles", "Q1 base + context"),
              "delivery over everything else": ("Q4 everything (11 inputs)", "Q3 base + context + Statcast pitcher profiles"),
              "all profiles over base + context": ("Q4 everything (11 inputs)", "Q1 base + context")}
-    rng, grp = np.random.default_rng(seed), d.groupby("pitcher_id").indices
-    keys = np.array(list(grp)); diffs = {k: [] for k in pairs}
-    for _ in range(n_boot):
-        idx = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    diffs = {k: [] for k in pairs}
+    for idx in cluster_bootstrap(d.pitcher_id, n_boot, seed):
         for k, (a, b) in pairs.items():
             diffs[k].append(roc_auc_score(y[idx], P[a][idx]) - roc_auc_score(y[idx], P[b][idx]))
     rows = [dict(section="model", item=k, n=len(d), auroc=v, max_vif=vif(d, specs[k])) for k, v in auc.items()]
@@ -1093,7 +1094,7 @@ def context_part1(n_boot=1000, seed=0):
         lo_v, hi_v = (0, 1) if c in ("is_lhp", "bat_side_r") else (0, 2) if c == "outs" else \
                      (d[c].quantile(.1), d[c].quantile(.9))
         z = f.params[0] + sum(f.params[j + 1] * mu[x] for j, x in enumerate(cols) if x != c)
-        p = lambda v: 1 / (1 + np.exp(-(z + f.params[i + 1] * v)))
+        p = lambda v: expit(z + f.params[i + 1] * v)
         b, se = f.params[i + 1], f.bse[i + 1]
         rows.append(dict(section="full_model_term", item=CTX_LABEL[c], n=len(d), coef=b, se=se, p=f.pvalues[i + 1],
                          odds_per_sd=np.exp(b * d[c].std()), lo_value=lo_v, hi_value=hi_v,
@@ -1105,7 +1106,7 @@ def context_part1(n_boot=1000, seed=0):
                      coef=f0.params[-1], coef_with_context=f2.params[-1],
                      corr_deliv_is_lhp=np.corrcoef(d.deliv, d.is_lhp)[0, 1]))
     out = pd.DataFrame(rows)
-    out.to_csv(res_path("DF_add_context_prepitch.csv"), index=False)
+    out.to_csv(res_path("study_pre_pitch_context.csv"), index=False)
     print(f"PART 1  rows {len(d)} (2024-26 forward), pitchers {d.pitcher_id.nunique()}")
     print(out[out.section != "full_model_term"][["section", "item", "auroc", "ci_lo", "ci_hi", "coef", "coef_with_context",
                                                  "corr_deliv_is_lhp"]].round(4).to_string())
@@ -1120,7 +1121,7 @@ def context_part2(n_boot=1000, seed=0):
     d = at[at.pitch_class.notna()].dropna(subset=CTX).reset_index(drop=True)
     c = shipped_coefs()
     d["offset"] = c["intercept"] + sum(c[f] * d[f] for f in F4)
-    d["p_exp"] = 1 / (1 + np.exp(-d.offset))
+    d["p_exp"] = expit(d.offset)
     d["resid"] = d.y - d.p_exp
     d["inning_grp"] = pd.cut(d.inning, [0, 3, 6, 99], labels=["1-3", "4-6", "7+"]).astype(str)
     d["outs_grp"] = d.outs.astype(int).astype(str)
@@ -1130,10 +1131,9 @@ def context_part2(n_boot=1000, seed=0):
     print(f"\nPART 2  rows {len(d)} of {len(at)} (dropped {len(at) - len(d)} with an unclassified pitch or missing context)")
 
     # (a) pitch type main effect: raw, model-expected, observed-expected (runner-clustered bootstrap CI)
-    rng, grp = np.random.default_rng(seed), d.groupby("runner_id").indices
-    keys = np.array(list(grp)); boot = {k: [] for k in PITCH_CLASS.values()}
-    for _ in range(n_boot):
-        s = d.iloc[np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])]
+    boot = {k: [] for k in PITCH_CLASS.values()}
+    for idx in cluster_bootstrap(d.runner_id, n_boot, seed):
+        s = d.iloc[idx]
         g = s.groupby("pitch_class").resid.mean()
         for k in boot:
             boot[k].append(g.get(k, np.nan))
@@ -1156,7 +1156,7 @@ def context_part2(n_boot=1000, seed=0):
         pt.loc[i, "raw_odds_vs_fastball"] = np.exp(raw.params[k]); pt.loc[i, "raw_p"] = raw.pvalues[k]
         pt.loc[i, "adj_odds_vs_fastball"] = np.exp(adj.params[k]); pt.loc[i, "adj_p"] = adj.pvalues[k]
     pt["lr_p_pitch_type_beyond_model"] = lr_p
-    pt.to_csv(res_path("DF_add_pitchtype.csv"), index=False)
+    pt.to_csv(res_path("study_pitch_type.csv"), index=False)
     print(pt.round(4).to_string())
 
     # (b) pitch type x game state: cells + interaction LR test per state (offset model), Holm-adjusted
@@ -1179,7 +1179,7 @@ def context_part2(n_boot=1000, seed=0):
     T["p_holm"] = np.minimum(1, np.maximum.accumulate([(k - i) * p for i, p in enumerate(T.p)]))
     C = pd.DataFrame(cells).merge(T[["state", "p", "p_holm"]], on="state").rename(
         columns={"p": "interaction_p", "p_holm": "interaction_p_holm"})
-    C.to_csv(res_path("DF_add_pitchtype_state.csv"), index=False)
+    C.to_csv(res_path("study_pitch_type_by_state.csv"), index=False)
     print(T.round(4).to_string())
     return pt, C, T, d
 
@@ -1236,14 +1236,14 @@ def context_fig(pt, C, T):
     for a in fig.axes:
         a.spines[["top", "right"]].set_visible(False); a.grid(axis="x" if a is ax else "y", color=GRID, lw=0.6)
         a.set_axisbelow(True)
-    fig.savefig(fig_path("Fig_add_pitchtype.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_study_pitch_type.png"), facecolor=SURF); plt.close(fig)
 
 
 def run_context():
     context_part1()
     pt, C, T, _ = context_part2()
     context_fig(pt, C, T)
-    print("wrote DF_add_context_prepitch.csv, DF_add_pitchtype.csv, DF_add_pitchtype_state.csv, Fig_add_pitchtype.png")
+    print("wrote study_pre_pitch_context.csv, study_pitch_type.csv, study_pitch_type_by_state.csv, Fig_study_pitch_type.png")
 
 
 # ════ 7. Learner choice: logistic vs splines vs nested-tuned XGBoost / LightGBM ═══════════════════════════════
@@ -1287,11 +1287,9 @@ def algo_run(d, cols, cluster, tag, n_boot=1000, seed=0):
         t = time.time()
         P[name] = cross_val_predict(est, X, y, cv=cv, method="predict_proba")[:, 1]
         print(f"[{tag}] {name:26s} AUROC {roc_auc_score(y, P[name]):.4f}  Brier {brier_score_loss(y, P[name]):.4f}  ({time.time()-t:.0f}s)", flush=True)
-    rng, grp = np.random.default_rng(seed), d.groupby(cluster).indices
-    keys = np.array(list(grp)); base = "logistic (shipped)"
+    base = "logistic (shipped)"
     diff = {k: [] for k in P if k != base}
-    for _ in range(n_boot):
-        idx = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for idx in cluster_bootstrap(d[cluster], n_boot, seed):
         a0 = roc_auc_score(y[idx], P[base][idx])
         for k in diff:
             diff[k].append(roc_auc_score(y[idx], P[k][idx]) - a0)
@@ -1306,7 +1304,7 @@ def algo_run(d, cols, cluster, tag, n_boot=1000, seed=0):
 def run_algo():
     rows = algo_run(shipped_rows(), F4, "runner_id", "post-pitch: shipped 4 inputs")
     rows += algo_run(rows_fwd(), list(SIX), "pitcher_id", "pre-pitch: 6 inputs (forward 2024-26)")
-    out = pd.DataFrame(rows); out.to_csv(res_path("DF_add_algo.csv"), index=False)
+    out = pd.DataFrame(rows); out.to_csv(res_path("study_learning_algorithms.csv"), index=False)
     pd.set_option("display.width", 200)
     print(out.round(4).to_string())
 
@@ -1315,7 +1313,7 @@ def run_algo():
 # The v16 CANDIDATE odds model: the shipped 4 inputs + the pitch type thrown on the attempt
 # (fastball reference / breaking / offspeed) + the base being stolen (3rd vs 2nd), with a leakage audit, an Optuna-tuned logistic regression scored by
 # NESTED cross-validation, standardized variable weights, and a BETA variant that adds CV delivery time.
-# Nothing here touches the shipped calculator (docs/index.html, DF_success_model.csv) — that is the next step.
+# Nothing here touches the shipped calculator (docs/index.html, success_model.csv) — that is the next step.
 #
 #   1. leakage audit  every candidate column is classed by WHEN it is known; anything recorded after the pitch's
 #                     outcome (count, end-of-PA score, run value, result) is banned and asserted absent
@@ -1407,7 +1405,7 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
     d = v16_rows(); X, y = d[FEATS].values.astype(float), d.y.values
     n_ship = len(shipped_rows())
     print(f"rows {len(d)} (shipped {n_ship:,} minus {n_ship - len(d)} with no classified pitch); success {y.mean():.3f}")
-    pd.DataFrame(AUDIT, columns=["column", "known", "used", "note"]).to_csv(res_path("DF_v16_leakage_audit.csv"), index=False)
+    pd.DataFrame(AUDIT, columns=["column", "known", "used", "note"]).to_csv(res_path("v16_leakage_audit.csv"), index=False)
     max_vif = vif(d, FEATS); assert max_vif < 10, f"VIF {max_vif:.1f}"
 
     # ── 2 + 3. same outer folds: shipped, + pitch type (default), + pitch type (nested-tuned) ──
@@ -1428,11 +1426,9 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
     P["v16 default + cross-fitted isotonic"] = crossfit_isotonic(y, P["v16: + pitch type + base (default LR)"])
     rows_m = [metrics_row(k, y, v) for k, v in P.items()]
     # paired, runner-clustered bootstrap of differences vs the shipped model and vs v16 default
-    rng, grp = np.random.default_rng(seed), d.groupby("runner_id").indices
-    keys = np.array(list(grp)); ref1, ref2 = "shipped 4 inputs (default LR)", "v16: + pitch type + base (default LR)"
+    ref1, ref2 = "shipped 4 inputs (default LR)", "v16: + pitch type + base (default LR)"
     B = {k: {"auc1": [], "ll1": [], "auc2": [], "ll2": []} for k in P}
-    for _ in range(n_boot):
-        idx = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for idx in cluster_bootstrap(d.runner_id, n_boot, seed):
         a1, l1 = roc_auc_score(y[idx], P[ref1][idx]), log_loss(y[idx], P[ref1][idx])
         a2, l2 = roc_auc_score(y[idx], P[ref2][idx]), log_loss(y[idx], P[ref2][idx])
         for k in P:
@@ -1444,8 +1440,8 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
             r[f"d_{key}_lo"], r[f"d_{key}_hi"] = np.percentile(b[key], [2.5, 97.5])
         r["d_auc_vs_shipped"] = r["auroc"] - roc_auc_score(y, P[ref1]); r["d_ll_vs_shipped"] = r["log_loss"] - log_loss(y, P[ref1])
         r["d_auc_vs_v16default"] = r["auroc"] - roc_auc_score(y, P[ref2]); r["d_ll_vs_v16default"] = r["log_loss"] - log_loss(y, P[ref2])
-    MT = pd.DataFrame(rows_m); MT.to_csv(res_path("DF_v16_models.csv"), index=False)
-    pd.DataFrame(chosen).to_csv(res_path("DF_v16_nested_choices.csv"), index=False)
+    MT = pd.DataFrame(rows_m); MT.to_csv(res_path("v16_models.csv"), index=False)
+    pd.DataFrame(chosen).to_csv(res_path("v16_nested_choices.csv"), index=False)
     print(MT[["model", "auroc", "log_loss", "brier", "ece", "bad_deciles", "d_auc_vs_shipped", "d_auc1_lo", "d_auc1_hi",
               "d_auc_vs_v16default", "d_auc2_lo", "d_auc2_hi"]].round(4).to_string())
 
@@ -1454,7 +1450,7 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
     fs = study(X, y, final_trials, seed + 99, k=5)
     final = params_of(fs.best_trial)
     trials = fs.trials_dataframe(attrs=("number", "value", "params", "user_attrs"))
-    trials.to_csv(res_path("DF_v16_final_trials.csv"), index=False)
+    trials.to_csv(res_path("v16_final_trials.csv"), index=False)
     try:
         imp = optuna.importance.get_param_importances(fs)
     except Exception as e:                                  # fANOVA needs enough completed trials
@@ -1471,14 +1467,14 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
         b, se = f.params[i + 1], f.bse[i + 1]
         lo_v, hi_v = (0, 1) if c in BIN else (d[c].quantile(.1), d[c].quantile(.9))
         base = f.params[0] + sum(f.params[j + 1] * (0 if x in BIN else mu[x]) for j, x in enumerate(FEATS) if x != c)
-        p = lambda v: 1 / (1 + np.exp(-(base + b * v)))
+        p = lambda v: expit(base + b * v)
         W.append(dict(variable=V16_LABEL[c], unit=UNIT[c], logodds_per_unit=b, se=se, p=f.pvalues[i + 1],
                       or_per_unit=np.exp(b), sd=sd[c], logodds_per_sd=b * sd[c], logodds_per_sd_lo=(b - 1.96 * se) * sd[c],
                       logodds_per_sd_hi=(b + 1.96 * se) * sd[c], or_per_sd=np.exp(b * sd[c]),
                       p10=lo_v, p90=hi_v, swing_pp=100 * (p(hi_v) - p(lo_v))))
     W = pd.DataFrame(W)
     W["share_of_weight"] = W.logodds_per_sd.abs() / W.logodds_per_sd.abs().sum()
-    W.to_csv(res_path("DF_v16_weights.csv"), index=False)
+    W.to_csv(res_path("v16_weights.csv"), index=False)
     print(W[["variable", "logodds_per_unit", "or_per_unit", "logodds_per_sd", "or_per_sd", "share_of_weight", "swing_pp", "p"]].round(4).to_string())
 
     # ── 5. checks: forward in time, and prior-season pop time ─────────────
@@ -1492,7 +1488,7 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
         pr = pipe(p_).fit(Xa[trn], y[trn]).predict_proba(Xa[tst])[:, 1]
         fwd.append(metrics_row(name, y[tst], pr))
     FW = pd.DataFrame(fwd); FW["train"] = "2023-25"; FW["test"] = f"2026 (to {pd.to_datetime(d.date[d.season == 2026]).max():%d %b})"; FW["tuned_params"] = str(final_fwd)
-    FW.to_csv(res_path("DF_v16_forward.csv"), index=False)
+    FW.to_csv(res_path("v16_forward_test.csv"), index=False)
     print(FW[["model", "auroc", "log_loss", "ece", "n"]].round(4).to_string())
     pop = pd.read_csv(RAW / "poptime.csv")[["catcher_id", "season", "pop_2b_sba"]]
     pop["season"] += 1                                                     # last season's pop, joined to this season
@@ -1506,7 +1502,7 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
                         dict(pop="PRIOR season (leak-proof)", n=len(dp),
                              auroc=roc_auc_score(dp.y, cross_val_predict(pipe(DEFAULT), Xp, dp.y.values, cv=cvp, method="predict_proba")[:, 1]),
                              b_pop=fp.params[4], b_breaking=fp.params[5], b_offspeed=fp.params[6])])
-    POP.to_csv(res_path("DF_v16_pop_prior.csv"), index=False)
+    POP.to_csv(res_path("v16_pop_time_prior_season.csv"), index=False)
     print(POP.round(4).to_string())
 
     # ── 6. BETA: + CV delivery time on the 2023 timed attempts ────────────
@@ -1536,7 +1532,7 @@ def run_v16(outer_trials=40, final_trials=120, n_boot=1000, seed=0):
                 importances=imp, mle={FEATS[i]: float(f.params[i + 1]) for i in range(len(FEATS))},
                 intercept=float(f.params[0]), beta_delivery=BETA, outer_trials=outer_trials, final_trials=final_trials,
                 seconds=time.time() - t0)
-    json.dump(meta, open(res_path("DF_v16_meta.json"), "w"), indent=1, default=float)
+    json.dump(meta, open(res_path("v16_run_summary.json"), "w"), indent=1, default=float)
     v16_figs(MT, W, imp, trials, BETA)
     print(f"done in {time.time() - t0:.0f}s")
 
@@ -1612,10 +1608,8 @@ def base_stolen(d, n_boot=1000, seed=0):
     cv = StratifiedKFold(5, shuffle=True, random_state=42)
     p16 = cross_val_predict(pipe(DEFAULT), d[cols16].values.astype(float), y, cv=cv, method="predict_proba")[:, 1]
     p17 = cross_val_predict(pipe(DEFAULT), d[cols17].values.astype(float), y, cv=cv, method="predict_proba")[:, 1]
-    rng, grp = np.random.default_rng(seed), d.groupby("runner_id").indices
-    keys = np.array(list(grp)); da, dl = [], []
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    da, dl = [], []
+    for i in cluster_bootstrap(d.runner_id, n_boot, seed):
         da.append(roc_auc_score(y[i], p17[i]) - roc_auc_score(y[i], p16[i]))
         dl.append(log_loss(y[i], p17[i]) - log_loss(y[i], p16[i]))
     f = sm.Logit(y, sm.add_constant(d[cols17].values.astype(float))).fit(
@@ -1630,7 +1624,7 @@ def base_stolen(d, n_boot=1000, seed=0):
                mean_gain_2b=d[d.base_is_3b == 0].gain_to_release_ft.mean(), mean_gain_3b=d[d.base_is_3b == 1].gain_to_release_ft.mean(),
                mean_lead_2b=d[d.base_is_3b == 0].lead_at_firstmove_ft.mean(), mean_lead_3b=d[d.base_is_3b == 1].lead_at_firstmove_ft.mean())
     assert out["vif"] < 10
-    pd.DataFrame([out]).to_csv(res_path("DF_v16_base.csv"), index=False)
+    pd.DataFrame([out]).to_csv(res_path("v16_base_stolen.csv"), index=False)
     print("BASE STOLEN:", {k: round(v, 4) if isinstance(v, float) else v for k, v in out.items()})
     return out
 
@@ -1663,13 +1657,12 @@ def recal(d, seed=42):
         shift = sm.Logit(ytr[lastm], np.ones((lastm.sum(), 1)), offset=_logit(oof[lastm])).fit(disp=0).params[0]
         roof, rpte = variants["recency"]
         rshift = sm.Logit(ytr[lastm], np.ones((lastm.sum(), 1)), offset=_logit(roof[lastm])).fit(disp=0).params[0]
-        sig = lambda z: 1 / (1 + np.exp(-z))
         P = {"none": pte,
              "isotonic, all train (shipped approach)": IsotonicRegression(out_of_bounds="clip").fit(oof, ytr).predict(pte),
-             "intercept shift, last season": sig(_logit(pte) + shift),
+             "intercept shift, last season": expit(_logit(pte) + shift),
              "isotonic, last season": IsotonicRegression(out_of_bounds="clip").fit(oof[lastm], ytr[lastm]).predict(pte),
              "recency-weighted fit": rpte,
-             "recency-weighted + intercept shift": sig(_logit(rpte) + rshift)}
+             "recency-weighted + intercept shift": expit(_logit(rpte) + rshift)}
         for k, p in P.items():
             p = np.clip(p, 1e-6, 1 - 1e-6)
             e, bad = ece(y[te], p)
@@ -1687,15 +1680,14 @@ def recal(d, seed=42):
     pe, pl = full.predict_proba(d26[early][FEATS].values.astype(float))[:, 1], full.predict_proba(d26[~early][FEATS].values.astype(float))[:, 1]
     ye, yl = d26[early].y.values, d26[~early].y.values
     sh = sm.Logit(ye, np.ones((len(ye), 1)), offset=_logit(pe)).fit(disp=0).params[0]
-    sig = lambda z: 1 / (1 + np.exp(-z))
     for k, p in {"none": pl, "isotonic, all train (shipped approach)": IsotonicRegression(out_of_bounds="clip").fit(oof_tr, y[tr]).predict(pl),
-                 "IN-SEASON intercept shift (Apr-May 2026)": sig(_logit(pl) + sh)}.items():
+                 "IN-SEASON intercept shift (Apr-May 2026)": expit(_logit(pl) + sh)}.items():
         p = np.clip(p, 1e-6, 1 - 1e-6); e, bad = ece(yl, p)
         rows.append(dict(test_season="2026 from June", train="2023-2025", method=k, n=len(yl), observed=yl.mean(), mean_pred=p.mean(),
                          gap_pp=100 * (p.mean() - yl.mean()), auroc=roc_auc_score(yl, p), log_loss=log_loss(yl, p),
                          brier=brier_score_loss(yl, p), ece=e, bad_deciles=bad,
                          intercept_shift=sh if k.startswith("IN-SEASON") else np.nan, n_calib=len(ye)))
-    out = pd.DataFrame(rows); out.to_csv(res_path("DF_v16_recal.csv"), index=False)
+    out = pd.DataFrame(rows); out.to_csv(res_path("v16_recalibration.csv"), index=False)
     pd.set_option("display.width", 220)
     print(out[["test_season", "method", "observed", "mean_pred", "gap_pp", "auroc", "log_loss", "brier", "ece", "bad_deciles",
                "intercept_shift"]].round(4).to_string())
@@ -1710,10 +1702,8 @@ def base_slopes(d, n_boot=1000, seed=0):
     cols = {"v16 (linear)": FEATS, "v16 + base x lead + base x gain": FEATS + ["b3_x_lead", "b3_x_gain"]}
     P = {k: cross_val_predict(pipe(DEFAULT), d[c].values.astype(float), y, cv=cv, method="predict_proba")[:, 1] for k, c in cols.items()}
     P.update({k + " + isotonic": crossfit_isotonic(y, P[k]) for k in list(P)})
-    rng, grp = np.random.default_rng(seed), d.groupby("runner_id").indices; keys = np.array(list(grp))
     ref = "v16 (linear)"; B = {k: [] for k in P}; L = {k: [] for k in P}
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for i in cluster_bootstrap(d.runner_id, n_boot, seed):
         a0, l0 = roc_auc_score(y[i], P[ref][i]), log_loss(y[i], P[ref][i])
         for k in P:
             B[k].append(roc_auc_score(y[i], P[k][i]) - a0); L[k].append(log_loss(y[i], P[k][i]) - l0)
@@ -1731,7 +1721,7 @@ def base_slopes(d, n_boot=1000, seed=0):
                          gain_slope_2b=c["gain_to_release_ft"], gain_slope_3b=c["gain_to_release_ft"] + c["b3_x_gain"],
                          p_b3_x_lead=f.pvalues[nm.index("b3_x_lead")], p_b3_x_gain=f.pvalues[nm.index("b3_x_gain")],
                          vif=vif(d, cols["v16 + base x lead + base x gain"])))
-    out = pd.DataFrame(rows); out.to_csv(res_path("DF_v16_base_slopes.csv"), index=False)
+    out = pd.DataFrame(rows); out.to_csv(res_path("v16_base_slopes.csv"), index=False)
     print(out[["model", "auroc", "log_loss", "ece", "bad_deciles", "d_auroc", "d_auroc_lo", "d_auroc_hi", "d_logloss"]].round(4).to_string())
     print(out.iloc[1][["lead_slope_2b", "lead_slope_3b", "gain_slope_2b", "gain_slope_3b", "p_b3_x_lead", "p_b3_x_gain", "vif"]].round(4).to_dict())
     return out
@@ -1771,16 +1761,15 @@ def _style(ax):
 
 def frozen(d, coef):
     z = coef["intercept"] + sum(v * (d["arm"] if k == "arm" else d[k]) for k, v in coef.items() if k != "intercept")
-    return 1 / (1 + np.exp(-np.asarray(z, float)))
+    return expit(np.asarray(z, float))
 
 
 def _recal_intercept(y, p_frozen, cv):
     """Published slopes kept; only the intercept is re-learned on training folds (a fair calibration test)."""
-    import statsmodels.api as sm
     z = np.log(p_frozen / (1 - p_frozen)); out = np.zeros_like(p_frozen)
     for tr, te in cv.split(z.reshape(-1, 1), y):
         c = sm.Logit(y[tr], np.ones((len(tr), 1)), offset=z[tr]).fit(disp=0).params[0]
-        out[te] = 1 / (1 + np.exp(-(z[te] + c)))
+        out[te] = expit(z[te] + c)
     return out
 
 
@@ -1809,10 +1798,8 @@ def baseline_models(d):
 
 
 def baseline_score(P, y, d, n_boot=1000, seed=0):
-    rng, grp = np.random.default_rng(seed), d.groupby("runner_id").indices; keys = np.array(list(grp))
     boot = {k: [] for k in P}
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for i in cluster_bootstrap(d.runner_id, n_boot, seed):
         for k, p in P.items():
             boot[k].append(roc_auc_score(y[i], p[i]))
     out = []
@@ -1857,7 +1844,6 @@ def baseline_seasons(d):
 
 def baseline_scenarios(d, P):
     """Real runner-seasons: what each model expects on his average attempt vs what he actually did."""
-    import statsmodels.api as sm
     picks = {"Josh Naylor 2025": (647304, 2025), "Shohei Ohtani 2024": (660271, 2024)}
     for nm, sid in [("Chandler Simpson", None), ("Elly De La Cruz", None)]:
         s = pd.read_csv(RAW / "Raw_Season.csv")
@@ -1904,7 +1890,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
                 fontsize=7.5, color=MUTED)
     axs[0].set_title("Success jumped with the 2023 rules, then slid every year", loc="left", fontweight="bold", color=INK)
     axs[1].set_title("Attempts surged, peaked in 2024", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_league_rates.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_league_rates.png"), facecolor=SURF); plt.close(fig)
 
     # 2. public baselines vs ours: AUROC and calibration
     show = S[~S.model.str.contains("as published")]                      # intercept-refit versions are the fair ones
@@ -1936,7 +1922,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
     ax.set_xlim(0.5, 1); ax.set_ylim(0.5, 1); ax.set_xlabel("predicted P(safe), decile mean"); ax.set_ylabel("observed share safe")
     ax.set_title("…and does 80% mean 80%? (deciles)", loc="left", fontweight="bold", color=INK)
     ax.legend(frameon=False, fontsize=7.5, loc="upper left")
-    fig.savefig(fig_path("Fig_cmp_baselines.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_baselines.png"), facecolor=SURF); plt.close(fig)
 
     # 3. separation: predicted P(safe) for safe vs caught attempts
     fig, axs = plt.subplots(1, 3, figsize=(12, 3.6), dpi=170, facecolor=SURF, layout="constrained", sharey=True)
@@ -1951,10 +1937,10 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
     axs[0].set_ylabel("density"); axs[0].legend(frameon=False, fontsize=8, loc="center left")
     fig.suptitle("The more the two humps separate, the more the model knows before the tag", x=0.01, ha="left",
                  fontsize=10.5, fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_separation.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_separation.png"), facecolor=SURF); plt.close(fig)
 
     # 4. why speed is the wrong lever
-    sel = pd.read_csv(res_path("DF_v13_SelectionEffect.csv"))
+    sel = pd.read_csv(res_path("v13_selection_effect.csv"))
     fig, axs = plt.subplots(1, 3, figsize=(12.5, 3.8), dpi=170, facecolor=SURF, layout="constrained")
     for ax, col, lab in [(axs[0], "sprint_speed", "sprint speed (ft/s), quintiles"), (axs[1], "gain_to_release_ft", "ground gained to release (ft), quintiles")]:
         _style(ax); q = pd.qcut(d[col], 5); g = d.groupby(q).y.agg(["mean", "size"])
@@ -1972,7 +1958,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
     ax.set_ylabel("attempt rate per opportunity (%)"); ax.set_xlabel("sprint-speed quintile")
     ax.set_title(f"…because speed decides WHO runs ({sel.attempt_pct.iloc[-1] / sel.attempt_pct.iloc[0]:.1f}×)", loc="left",
                  fontweight="bold", color=INK, fontsize=9.5)
-    fig.savefig(fig_path("Fig_cmp_speed_vs_ground.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_speed_vs_ground.png"), facecolor=SURF); plt.close(fig)
 
     # 5. the rationale ladder: what each step adds, and why it is there
     import textwrap
@@ -1990,7 +1976,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
     ax.legend(handles=[Patch(color=C_REFIT, label="inputs public models already use"),
                        Patch(color=C_OURS, label="inputs this project adds")], frameon=False, fontsize=8, loc="upper left")
     ax.set_title("Why each input is in the model: what it adds, on the same attempts", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_ladder.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_ladder.png"), facecolor=SURF); plt.close(fig)
 
     # 6. scenarios: real runners, what each model expected vs what happened
     if len(SC):
@@ -2006,10 +1992,10 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
         ax.legend(frameon=False, fontsize=7.8, loc="upper left", bbox_to_anchor=(1.0, 1.0))
         ax.set_title("Four real runners: v16 sees the slow runner's big jump, but under-rates elite runners with modest jumps",
                      loc="left", fontweight="bold", color=INK, fontsize=9.5)
-        fig.savefig(fig_path("Fig_cmp_scenarios.png"), facecolor=SURF); plt.close(fig)
+        fig.savefig(fig_path("Fig_public_scenarios.png"), facecolor=SURF); plt.close(fig)
 
     # 7. the mediation path: why speed looks weak in public models
-    sup = pd.read_csv(res_path("DF_add_speed_suppression.csv")); med = sup[sup.section == "mediation"].set_index("model")
+    sup = pd.read_csv(res_path("study_speed_suppression.csv")); med = sup[sup.section == "mediation"].set_index("model")
     fig, ax = plt.subplots(figsize=(9, 3.6), dpi=170, facecolor=SURF, layout="constrained"); ax.set_facecolor(SURF); ax.axis("off")
     box = dict(boxstyle="round,pad=0.5", fc="white", ec=MUTED, lw=1)
     for xy, t in [((0.08, 0.35), "Sprint speed"), ((0.5, 0.82), "Ground gained\nby release"), ((0.92, 0.35), "Safe?")]:
@@ -2025,7 +2011,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
                        f"{med.loc['total'].estimate:+.2f} instead of {med.loc['direct'].estimate:+.2f} "
                        f"({med.loc['share'].estimate:.0%} hidden)", ha="center", fontsize=8.5, color=INK)
     ax.set_title("Why speed looks weak in public models", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_mediation.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_mediation.png"), facecolor=SURF); plt.close(fig)
 
     # 8. the leakage timeline: what is known when
     fig, ax = plt.subplots(figsize=(11, 3.4), dpi=170, facecolor=SURF, layout="constrained"); ax.set_facecolor(SURF); ax.axis("off")
@@ -2043,7 +2029,7 @@ def baseline_figures(S, LD, SE, SC, P, y, d):
     ax.text(0.02, 0.92, "Every model input must be known before the tag. Anything recorded after it leaks the answer.",
             fontsize=9, color=INK)
     ax.set_title("The leakage rule, on the timeline of one steal", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_timeline.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_timeline.png"), facecolor=SURF); plt.close(fig)
 
 
 def runner_level(d, P, y, min_att=15):
@@ -2076,20 +2062,20 @@ def fig_runner_level(g, summ):
     axs[0].set_ylabel("his actual success rate (%)")
     fig.suptitle(f"Runner-seasons with 15+ attempts (n = {int(summ.runner_seasons.iloc[0])}): does the model know who is good?",
                  x=0.01, ha="left", fontsize=10.5, fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_runner_level.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_runner_level.png"), facecolor=SURF); plt.close(fig)
 
 
 def run_baselines():
     d = baseline_rows(); P, y = baseline_models(d)
-    S = baseline_score(P, y, d); S.to_csv(res_path("DF_cmp_baselines.csv"), index=False)
-    LD = baseline_ladder(d); LD.to_csv(res_path("DF_cmp_ladder.csv"), index=False)
-    SE = baseline_seasons(d); SE.to_csv(res_path("DF_cmp_seasons.csv"), index=False)
-    SC = baseline_scenarios(d, P); SC.to_csv(res_path("DF_cmp_scenarios.csv"), index=False)
+    S = baseline_score(P, y, d); S.to_csv(res_path("public_baselines.csv"), index=False)
+    LD = baseline_ladder(d); LD.to_csv(res_path("public_ladder.csv"), index=False)
+    SE = baseline_seasons(d); SE.to_csv(res_path("public_seasons.csv"), index=False)
+    SC = baseline_scenarios(d, P); SC.to_csv(res_path("public_scenarios.csv"), index=False)
     pd.set_option("display.width", 220)
     print(f"rows {len(d)}; jump-speed splits coverage {d.jump_covered.mean():.0%}")
     print(S[["family", "model", "auroc", "auroc_lo", "auroc_hi", "log_loss", "ece", "bad_deciles", "mean_pred"]].round(4).to_string())
     print(LD[["step", "auroc", "gain"]].round(4).to_string()); print(SE.round(3).to_string()); print(SC.round(3).to_string())
-    G, GS = runner_level(d, P, y); GS.to_csv(res_path("DF_cmp_runner_level.csv"), index=False)
+    G, GS = runner_level(d, P, y); GS.to_csv(res_path("public_runner_level.csv"), index=False)
     print(GS.round(3).to_string())
     baseline_figures(S, LD, SE, SC, P, y, d); fig_runner_level(G, GS)
 
@@ -2109,7 +2095,7 @@ def speed_by_season(min_att=10, bin_w=0.5):
             f = sm.Logit(d.y, sm.add_constant(d[col])).fit(disp=0, cov_type="cluster", cov_kwds={"groups": d.runner_id})
             b0, b, se = f.params.iloc[0], f.params.iloc[1], f.bse.iloc[1]
             q10, q90 = d[col].quantile([0.1, 0.9])
-            pr = lambda v: 1 / (1 + np.exp(-(b0 + b * v)))
+            pr = lambda v: expit(b0 + b * v)
             out.update({f"{tag}_beta": b, f"{tag}_ci_lo": b - 1.96 * se, f"{tag}_ci_hi": b + 1.96 * se, f"{tag}_p": f.pvalues.iloc[1],
                         f"{tag}_p10": q10, f"{tag}_p90": q90, f"{tag}_swing_pp": 100 * (pr(q90) - pr(q10)),
                         f"{tag}_auroc": roc_auc_score(d.y, d[col])})
@@ -2126,7 +2112,7 @@ def speed_by_season(min_att=10, bin_w=0.5):
                 cells.append(dict(season=season, bin_lo=iv.left, bin_hi=iv.right, attempts=n, sb=k, cs=n - k, runners=g.runner_id.nunique(),
                                   success=ph, ci_lo=mid - half, ci_hi=mid + half))
     S, C = pd.DataFrame(rows), pd.DataFrame(cells)
-    S.to_csv(res_path("DF_cmp_speed_by_season.csv"), index=False); C.to_csv(res_path("DF_cmp_speed_bins.csv"), index=False)
+    S.to_csv(res_path("public_speed_by_season.csv"), index=False); C.to_csv(res_path("public_speed_bins.csv"), index=False)
     pd.set_option("display.width", 220)
     print(S[["season", "attempts", "success", "speed_beta", "speed_p", "speed_swing_pp", "speed_auroc", "ground_swing_pp",
              "ground_auroc", "runner_seasons", "r_runner", "r_lo", "r_hi"]].round(4).to_string(index=False))
@@ -2175,14 +2161,14 @@ def fig_speed_by_season(S, C, bin_w):
                  f"+{per.speed_swing_pp.max():.0f} points\nThe same range of ground gained: +{per.ground_swing_pp.min():.0f} to "
                  f"+{per.ground_swing_pp.max():.0f} points",
                  x=0.01, ha="left", fontsize=10.5, fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_cmp_speed_by_season.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_public_speed_by_season.png"), facecolor=SURF); plt.close(fig)
 
 
 def run_speed():
     speed_by_season()
 
 
-# ════ 11. Runner jump speed vs pitcher time (CV-timed attempts) ════════════════════════════════════════════════
+# ════ 11. Runner jump speed vs pitcher time (video-timed attempts) ════════════════════════════════════════════════
 # Splits ground gained into its runner part and its pitcher part.
 #
 #     ground gained by release (ft)  =  runner's jump speed (ft/s)  ×  time the runner has (s)
@@ -2241,10 +2227,7 @@ def estimate_delta(t, bias, n_boot=1000, seed=0):
     def fit(g, T_):
         b, a = np.polyfit(T_, g, 1); return a / b, b, a
     delta, slope, icpt = fit(t.gain_to_release_ft.values, T.values)
-    rng, grp = np.random.default_rng(seed), t.groupby("runner_id").indices; keys = np.array(list(grp)); bs = []
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
-        bs.append(fit(t.gain_to_release_ft.values[i], T.values[i])[0])
+    bs = [fit(t.gain_to_release_ft.values[i], T.values[i])[0] for i in cluster_bootstrap(t.runner_id, n_boot, seed)]
     return delta, slope, icpt, np.percentile(bs, [2.5, 97.5])
 
 
@@ -2290,10 +2273,8 @@ def oos(t, n_boot=1000, seed=0):
              "context + Pitcher's Dilemma estimated jump speed": "context (no ground gained)",
              "context + Pitcher's Dilemma estimate (other attempts)": "context (no ground gained)",
              "full v16 + runner's jump speed (other attempts)": "full v16 (this attempt's ground gained)"}
-    rng, grp = np.random.default_rng(seed), t.groupby("runner_id").indices; keys = np.array(list(grp))
     D = {k: [] for k in pairs}
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    for i in cluster_bootstrap(t.runner_id, n_boot, seed):
         for a, b in pairs.items():
             D[a].append(roc_auc_score(y[i], P[a][i]) - roc_auc_score(y[i], P[b][i]))
     out = []
@@ -2333,7 +2314,7 @@ def run_jump():
     print(f"timed attempts on model rows: {len(t)} (seasons {t.season.value_counts().sort_index().to_dict()}); "
           f"CV bias {bias * 1000:+.0f} ms; delta {delta:+.3f} s (95% CI {dci[0]:+.3f} to {dci[1]:+.3f}); "
           f"steady-speed slope {slope:.2f} ft/s; flagged {int(t.flag.sum())}")
-    t.drop(columns=[]).to_csv(res_path("DF_add_jump_metric.csv"), index=False,
+    t.drop(columns=[]).to_csv(res_path("study_jump_speed.csv"), index=False,
                               columns=["play_id", "runner_id", "season", "date", "pitcher_id", "y", "delivery_s", "T_eff",
                                        "gain_to_release_ft", "jump_v", "flag", "sprint_speed", "pd_jump", "pd_jump_attempt"])
     u = t[~t.flag].reset_index(drop=True)
@@ -2368,7 +2349,7 @@ def run_jump():
     R += cross_season(u)
     # 4 out-of-sample value
     R += oos(u)
-    T = pd.DataFrame(R); T.to_csv(res_path("DF_add_jump_tests.csv"), index=False)
+    T = pd.DataFrame(R); T.to_csv(res_path("study_jump_tests.csv"), index=False)
     pd.set_option("display.width", 200); print(T.round(4).to_string())
     # 5 runners
     lv_m, lT_m = lv.mean(), lT.mean()
@@ -2376,13 +2357,13 @@ def run_jump():
                                                          jump_v=("jump_v", "mean"), T=("T_eff", "mean"), speed=("sprint_speed", "mean"),
                                                          lv=("lv", "mean"), lT=("lT", "mean"))
     names = pd.concat([pd.read_csv(RAW / "Raw_Season.csv")[["runner_id", "player_name"]],
-                       pd.read_csv(res_path("DF_v15_leaderboard.csv"))[["runner_id", "player_name"]],
+                       pd.read_csv(res_path("v15_leaderboard.csv"))[["runner_id", "player_name"]],
                        pd.read_csv(RAW / "people.csv").rename(columns={"player_id": "runner_id", "name": "player_name"})]) \
               .dropna().drop_duplicates("runner_id").set_index("runner_id").player_name
     rr["name"] = [names.get(i, f"runner {i}") for i in rr.index]; rr["runner_part_pct"] = 100 * (np.exp(rr.lv - lv_m) - 1)
     rr["pitcher_part_pct"] = 100 * (np.exp(rr.lT - lT_m) - 1)
     top = rr.sort_values("n", ascending=False).head(14)
-    top.to_csv(res_path("DF_add_jump_runners.csv"))
+    top.to_csv(res_path("study_jump_runners.csv"))
     print(top[["name", "n", "safe", "gain", "jump_v", "T", "speed", "runner_part_pct", "pitcher_part_pct"]].round(2).to_string())
     jump_figs(u, T, rl3, top, delta, dci, slope, bias)
 
@@ -2410,7 +2391,7 @@ def jump_figs(u, T, rl3, top, delta, dci, slope, bias):
         ax.text(i, 100 * v + 1.5, f"{100 * v:.0f}%", ha="center", fontsize=10, color=INK)
     ax.set_ylabel("share of the spread in ground gained (%)"); ax.set_ylim(0, 110)
     ax.set_title("Who supplies the ground?", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_add_jump_decomp.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_study_jump_decomposition.png"), facecolor=SURF); plt.close(fig)
     # tests
     fig, axs = plt.subplots(1, 3, figsize=(13.5, 4.3), dpi=170, facecolor=SURF, layout="constrained")
     ax = axs[0]; style(ax)
@@ -2443,7 +2424,7 @@ def jump_figs(u, T, rl3, top, delta, dci, slope, bias):
     ax.set_yticks(range(len(o))); ax.set_yticklabels([lab[s] for s in o["item"]], fontsize=7.8)
     ax.axvline(0, color=MUTED, lw=0.8); ax.set_xlabel("AUROC gain over context (95% CI, runner-clustered)")
     ax.set_title("Does it predict his next steal?\n(out of sample)", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_add_jump_tests.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_study_jump_tests.png"), facecolor=SURF); plt.close(fig)
     # runners
     t2 = top.sort_values("gain")
     fig, ax = plt.subplots(figsize=(10, 5), dpi=170, facecolor=SURF, layout="constrained"); style(ax); ax.grid(axis="y", visible=False)
@@ -2454,11 +2435,11 @@ def jump_figs(u, T, rl3, top, delta, dci, slope, bias):
     ax.axvline(0, color=MUTED, lw=0.8); ax.set_xlabel("percent above (+) or below (−) the league, on a log scale")
     ax.legend(frameon=False, fontsize=8, loc="lower right")
     ax.set_title("Busiest runners: is their ground their own jump, or slow pitchers?", loc="left", fontweight="bold", color=INK)
-    fig.savefig(fig_path("Fig_add_jump_runners.png"), facecolor=SURF); plt.close(fig)
+    fig.savefig(fig_path("Fig_study_jump_runners.png"), facecolor=SURF); plt.close(fig)
 
 
-# ════ 12. Option (b): the pitcher's delivery on earlier dates as a pre-pitch input ═════════════════════════════
-# Option (b): does a pitcher's delivery time from his EARLIER timed attempts predict the next steal?
+# ════ 12. The pitcher's delivery on earlier dates as a pre-pitch input ═════════════════════════════
+# Does a pitcher's delivery time from his EARLIER timed attempts predict the next steal?
 #
 # This is the version a dugout could actually use: for each attempt, the pitcher's mean CV delivery time
 # (lead-foot lift-off -> release, delivery_<season>.csv, PASS clips) over attempts on strictly earlier dates only.
@@ -2509,10 +2490,8 @@ def prior_evaluate(d, models, tag, n_boot=1000, seed=0):
     lr = lambda: make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000))
     oof = {m: cross_val_predict(lr(), d[c].values, y, cv=cv, method="predict_proba")[:, 1] for m, c in models.items()}
     auc = {m: roc_auc_score(y, p) for m, p in oof.items()}
-    base = next(iter(models)); rng, grp = np.random.default_rng(seed), d.groupby("pitcher_id").indices
-    keys = np.array(list(grp)); G = {m: [] for m in models if m != base}
-    for _ in range(n_boot):
-        i = np.concatenate([grp[k] for k in rng.choice(keys, len(keys))])
+    base = next(iter(models)); G = {m: [] for m in models if m != base}
+    for i in cluster_bootstrap(d.pitcher_id, n_boot, seed):
         if y[i].min() == y[i].max():
             continue
         a0 = roc_auc_score(y[i], oof[base][i])
@@ -2548,8 +2527,8 @@ def run_prior():
             r = o[[a, b]].corr().iloc[0, 1]
             rows.append(dict(sample=f"{name} | own clip timed", model=f"corr {a} vs {b}", n=len(o), auroc=r))
             print(f"[{name}] corr {a} vs {b}: {r:+.3f} (n={len(o)})")
-    R = pd.DataFrame(rows); R.to_csv(res_path("DF_add_prior_delivery.csv"), index=False)
-    print(f"\nwrote {res_path('DF_add_prior_delivery.csv')}")
+    R = pd.DataFrame(rows); R.to_csv(res_path("study_prior_delivery.csv"), index=False)
+    print(f"\nwrote {res_path('study_prior_delivery.csv')}")
     prior_fig(R, keep[variants[0][0]], variants[0][0])
 
 
@@ -2576,6 +2555,116 @@ def prior_fig(R, d, name):
     ax.set_yticklabels([f"{s.model.lstrip('+ ')}  [{s['sample'].split('| ')[1]}, n={int(s.n):,}]" for _, s in S.iterrows()], fontsize=7.8)
     ax.axvline(0, color=MUTED, lw=0.8); ax.set_xlabel("AUROC gain over pre-pitch base (95% CI, pitcher-clustered)")
     ax.set_title("Does his earlier delivery predict the next steal?\n(grey = known only after the pitch)", loc="left", fontweight="bold", color=INK)
-    f.savefig(fig_path("Fig_add_prior_delivery.png"), facecolor=SURF); print(f"wrote {fig_path('Fig_add_prior_delivery.png')}")
+    f.savefig(fig_path("Fig_study_prior_delivery.png"), facecolor=SURF); print(f"wrote {fig_path('Fig_study_prior_delivery.png')}")
 
 
+
+
+# ════ 13. Expected ground gained: forecasting the jump before the pitch ═══════════════════════════════════════════
+# Ground gained by release separates the decision GLMM (AUROC 0.63) from the success GLMM (0.79), and it is known only
+# after the runner goes. Here it is forecast from what is known before the pitch: the runner's and the pitcher's ground
+# on OTHER attempts (shrunk toward the league), plus the decision inputs. Fit on 2023-25; 2026 histories use 2023-25
+# only. The decision GLMM, the decision GLMM + expected ground, and the decision GLMM + the two histories are each fit
+# per base on 2023-25 and scored on the paper's 2026 common rows; so are a plain logistic without player effects, with
+# and without the histories (do the histories only duplicate the player effects?). Writes results/4-Studies/study_expected_ground.csv.
+
+def _shrunk_mean(train, test, key, k=10):
+    """Mean ground gained by `key` on other attempts, shrunk toward the league: leave-one-out on train, train-only on test."""
+    lg = train.gain_raw.mean(); g = train.groupby(key).gain_raw
+    n, s = g.transform("size") - 1, g.transform("sum") - train.gain_raw
+    tr = (s + k * lg) / (n + k)
+    h = train.groupby(key).gain_raw.agg(["sum", "size"])
+    te = test[key].map((h["sum"] + k * lg) / (h["size"] + k)).fillna(lg)
+    return tr.values, te.values
+
+
+def run_expground(n_boot: int = 500, seed: int = 0):
+    from paper import GLMM, DEC_FIXED, design, score_2026, success_rows
+    rows, scored = [], []
+    for base in ["2B", "3B"]:
+        a = success_rows(base); tr, te = a[a.season <= 2025].copy(), a[a.season == 2026].copy()
+        for key, col in [("runner_id", "r_hist"), ("pitcher_id", "p_hist")]:
+            tr[col], te[col] = _shrunk_mean(tr, te, key)
+        X = lambda d: np.c_[np.ones(len(d)), d[["r_hist", "p_hist"] + DEC_FIXED].values]
+        beta = np.linalg.lstsq(X(tr), tr.gain.values, rcond=None)[0]                 # gain is centred like the inputs
+        tr["xgain"], te["xgain"] = X(tr) @ beta, X(te) @ beta
+        r2 = lambda d: 1 - ((d.gain - d.xgain) ** 2).sum() / ((d.gain - d.gain.mean()) ** 2).sum()
+        rows += [dict(base=base, part="expected ground", metric=f"R2 {s}", value=r2(d)) for s, d in [("2023-25", tr), ("2026", te)]]
+        for name, terms in [("Decision GLMM", DEC_FIXED), ("+ expected ground", DEC_FIXED + ["xgain"]),
+                            ("+ runner and pitcher ground histories", DEC_FIXED + ["r_hist", "p_hist"])]:
+            Xtr, ctr, lev = design(tr, terms); Xte, cte, _ = design(te, terms, lev)
+            te[name] = GLMM(Xtr, ctr, tr.y.values).fit().predict(Xte, cte)
+        for name, terms in [("Logistic, no player effects", DEC_FIXED), ("+ histories, no player effects", DEC_FIXED + ["r_hist", "p_hist"])]:
+            te[name] = LogisticRegression(C=1e6, max_iter=5000).fit(tr[terms].values, tr.y.values).predict_proba(te[terms].values)[:, 1]
+        scored.append(te)
+    models = ["Decision GLMM", "+ expected ground", "+ runner and pitcher ground histories",
+              "Logistic, no player effects", "+ histories, no player effects"]
+    R = score_2026(pd.concat(scored), models, "Decision GLMM")
+    R = pd.concat([R, pd.DataFrame(rows)])                                     # + the expected-ground R2 rows
+    R.to_csv(res_path("study_expected_ground.csv"), index=False)
+    print(R.round(4).to_string(index=False))
+    return R
+
+
+# ════ 14. Steal success by count: steals of second ══════════════════════════════════════════════════════════════
+# Every tracked steal of second with a known pre-pitch count (2023-26): attempts, share of attempts, stolen bases,
+# caught stealing and success rate with a Wilson 95% interval, per count and per season. Writes
+# results/4-Studies/study_success_by_count.csv.
+
+def run_counts():
+    from paper import state_rows, wilson
+    a = state_rows("2B").dropna(subset=["balls", "strikes"]).copy()
+    a["count"] = a.balls.astype(int).astype(str) + "-" + a.strikes.astype(int).astype(str)
+    out = []
+    for season, d in [("2023-26", a)] + [(str(s), g) for s, g in a.groupby("season")]:
+        for c, g in d.groupby("count"):
+            sb = int((g.result == "SB").sum()); n = len(g); lo, hi = wilson(sb, n)
+            out.append(dict(season=season, count=c, attempts=n, share=n / len(d), sb=sb, cs=n - sb, success=sb / n, lo=lo, hi=hi))
+    R = pd.DataFrame(out); R.to_csv(res_path("study_success_by_count.csv"), index=False)
+    print(R[R.season == "2023-26"].round(3).to_string(index=False))
+    return R
+
+
+# ════ 15. Pitch velocity and location in the success model ══════════════════════════════════════════════════════
+# Statcast's caught-stealing model, The Pitcher's Dilemma and TruMedia use the pitch's speed and location; the success GLMM
+# knew only the pitch's class before paper v006 added both. Three specifications (without the pitch, + speed, + speed and
+# location; the inputs are built in paper.success_rows) are fit per base on 2023-25 and scored on the paper's 2026 common
+# rows, as the record of what adding the pitch bought. Writes results/4-Studies/study_pitch_location.csv.
+
+def run_pitchloc():
+    from paper import SUCCESS_SPECS, forward_2026, score_2026
+    specs = {k: SUCCESS_SPECS[k] for k in ["+ curvature in ground gained", "+ curvature, + pitch speed",
+                                           "+ curvature, + pitch speed and location"]}
+    R = score_2026(forward_2026(specs), list(specs), "+ curvature in ground gained")
+    R.to_csv(res_path("study_pitch_location.csv"), index=False)
+    print(R.round(4).to_string(index=False))
+    return R
+
+
+# ════ 16. Disengagements, and Statcast's own caught-stealing model ══════════════════════════════════════════════
+# (a) The pitcher's disengagements so far in the plate appearance (the feed's official count; Powers et al.'s largest
+#     effects on whether the runner goes) added to the decision GLMM. (b) Statcast's caught-stealing probability
+#     (1 - exp_cs as P(safe)) against the success GLMM on the same 2026 attempts. Statcast's model is MLB's: fit on
+#     seasons we cannot see (very likely including 2026) and frozen when the pitch crosses the plate, later than our
+#     release, so it is a benchmark, not a forward test. Write results/4-Studies/study_disengagements.csv and
+#     study_statcast_caught_stealing.csv.
+
+def run_disengage():
+    from paper import DEC_FIXED, forward_2026, score_2026
+    specs = {"Decision GLMM": DEC_FIXED, "+ disengagements": DEC_FIXED + ["dis1", "dis2"]}
+    T = forward_2026(specs)
+    R = score_2026(T, list(specs), "Decision GLMM").assign(
+        share_one=T.dis1.mean(), share_two_plus=T.dis2.mean())       # how many 2026 attempts carry a disengagement
+    R.to_csv(res_path("study_disengagements.csv"), index=False)
+    print(R.round(4).to_string(index=False))
+    return R
+
+
+def run_statcastcs():
+    from paper import forward_2026, score_2026, success_terms
+    T = forward_2026({"Success GLMM": success_terms()})
+    n = len(T); T = T[T.xcs_exp_cs.notna()].copy(); T["Statcast xCS"] = 1 - T.xcs_exp_cs
+    R = score_2026(T, ["Success GLMM", "Statcast xCS"], "Success GLMM").assign(coverage=len(T) / n)
+    R.to_csv(res_path("study_statcast_caught_stealing.csv"), index=False)
+    print(R.round(4).to_string(index=False))
+    return R

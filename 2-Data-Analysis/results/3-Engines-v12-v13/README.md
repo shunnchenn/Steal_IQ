@@ -4,10 +4,10 @@ v12 (success) and v13 (attempt decision): AUROC by feature block, validation spl
 
 | File | What it is |
 |---|---|
-| `DF_v12_AUC.csv` | v12 success engine: AUROC by feature block. |
-| `DF_v12_Calibration.csv` | v12 calibration by decile. |
-| `DF_v12_Validation.csv` | v12 under random / grouped / forward splits. |
-| `DF_v13_Attempt.csv` | v13 decision engine: AUROC/AUPRC by block and split. |
-| `DF_v13_Calibration.csv` | v13 forward calibration. |
-| `DF_v13_SelectionEffect.csv` | Attempt rate by sprint-speed quintile. |
-| `DF_v13_SpeedPercentiles.csv` | Sprint-speed percentiles in the opportunity population. |
+| `v12_auroc_by_block.csv` | The v12 success engine's accuracy (AUROC) as each block of inputs is added. |
+| `v12_calibration.csv` | The v12 engine's predicted against observed success, by tenth of prediction. |
+| `v12_validation.csv` | The v12 engine tested three ways: random, grouped by player, and forward in time. |
+| `v13_attempt_decision.csv` | The v13 decision engine (does the runner go?): AUROC and precision-recall area by input block and split. |
+| `v13_calibration.csv` | The v13 engine's predicted against observed attempt rates in the forward test. |
+| `v13_selection_effect.csv` | How often runners attempt a steal, by fifth of sprint speed. |
+| `v13_speed_percentiles.csv` | Sprint-speed percentiles among the runners on first with second base open (the opportunities). |

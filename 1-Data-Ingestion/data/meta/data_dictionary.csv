@@ -142,6 +142,11 @@ swing_path_tilt,Statcast pitch,"Savant Statcast search CSV (per game), joined on
 intercept_ball_minus_batter_pos_x_inches,Statcast pitch,"Savant Statcast search CSV (per game), joined on play_id via the MLB feed's (at_bat_number, pitch_number)","Distance, in inches, between the intercept point of the bat/ball and the batter's center of mass, in the X (horizontal) direction.",10.8
 intercept_ball_minus_batter_pos_y_inches,Statcast pitch,"Savant Statcast search CSV (per game), joined on play_id via the MLB feed's (at_bat_number, pitch_number)","Distance, in inches, between the intercept point of the bat/ball and the batter's center of mass, in the Y (mound-to-plate) direction.",10.8
 catcher_pop_2b_n,catcher,Savant pop-time leaderboard,Throws behind the catcher's pop time to 2B.,98.5
+xcs_exp_cs,Statcast xCS,Savant catcher-throwing,"Statcast's caught-stealing probability for the attempt, as of the pitch crossing the plate. 1 - exp_cs is its P(safe).",92.1
+xcs_distance_at_plate_ft,Statcast xCS,Savant catcher-throwing,Runner's distance from the target base when the pitch crosses the plate (ft).,92.1
+xcs_distance_at_first_move_ft,Statcast xCS,Savant catcher-throwing,Runner's distance from the target base at the pitcher's first move (ft).,92.1
+xcs_pitchout,Statcast xCS,Savant catcher-throwing,1 = the pitch was a pitchout.,92.1
+xcs_delayed_steal,Statcast xCS,Savant catcher-throwing,1 = a delayed steal.,92.1
 cv_ball_pts,pitcher (CV),vision/delivery.py,Ball detections in the 9 frames after release.,80.2
 cv_fps,pitcher (CV),vision/delivery.py,Frames per second of the clip.,89.5
 cv_home_qa,pitcher (CV),vision/delivery.py,QA result on the home broadcast.,92.6
@@ -161,6 +166,7 @@ feed_strikes,MLB feed,StatsAPI playByPlay,Strikes AFTER the pitch. Not a pre-pit
 feed_outs,MLB feed,StatsAPI playByPlay,Outs on the pitch event (the caught-stealing out is recorded on a later event).,99.9
 feed_inning,MLB feed,StatsAPI playByPlay,Inning.,99.9
 feed_score_diff,MLB feed,StatsAPI playByPlay,Batting team's lead at the END of the plate appearance: can include runs scored after the attempt. Never a model input; use bat_score - fld_score.,99.9
+feed_disengagements,MLB feed,StatsAPI playByPlay,Pickoff attempts and step-offs earlier in the plate appearance: the official count (disengagementNum; a catcher's throw does not count). Known before the pitch.,99.9
 attempt_idx,identity,derived,Row number in data/raw/Raw_Attempts.csv. Sorting on it restores the order the models were fit in (it fixes the cross-validation folds).,100.0
 spin_dir,dropped,Statcast,Empty for every attempt pitch (deprecated by Savant).,0.0
 spin_rate_deprecated,dropped,Statcast,Empty for every attempt pitch (deprecated by Savant).,0.0

@@ -2,16 +2,15 @@
 
 What the public site shows: the steal-odds calculator, the season metrics (Steal+, Burst) and the payload written into docs/index.html. Written by `python3 5-Live-Webapp/webapp.py`.
 
-**Headline.** Calculator: the success GLMM's fixed part, AUROC 0.789 on the 2026 forward test (DF_calculator.csv).
+**Headline.** Calculator: the success GLMM's fixed part, AUROC 0.802 on the 2026 forward test (calculator.csv).
 
 | File | What it is |
 |---|---|
-| `DF_calculator.csv` | THE CALCULATOR: the success GLMM's fixed part per base, term by term as the page runs it, and its 2026 forward-test AUROC. |
-| `DF_perattempt_AUC.csv` | Per-attempt XGBoost AUROC ladder. |
-| `DF_perattempt_Importance.csv` | Per-attempt XGBoost feature importance. |
-| `DF_success_model.csv` | v15 four-input logistic on 2023-26 (intercept, 4 coefficients, CV AUROC): its lead weights define Ground and Burst. The 2015-22 calculator runs the same four inputs, fit on that era. |
-| `DF_v15_leaderboard.csv` | Published leaderboard: Steal+, Burst, percentiles. |
-| `DF_v15_reliability.csv` | How much of one season's Steal+ is signal vs chance. |
-| `DF_v15_reliability_top.csv` | Top runner-seasons with chance bands. |
-| `DF_v15_validation.csv` | Validation behind every season-metric claim. |
-| `v15_players.json` | The site payload (league fits, validation, players), synced into docs/index.html. |
+| `calculator.csv` | The calculator on the live site: the success model's fixed part for each base, term by term exactly as the page computes it, with its accuracy (AUROC) on the 2026 forward test. |
+| `steal_drivers.csv` | What made each runner-season's steals work, from the success model: the share of his edge that came from his jump, speed, lead, the pitch, the catcher, the situation and his own extra skill. The leaderboard draws it as the "Made of" bar. |
+| `success_model.csv` | The v15 four-input logistic regression fit on 2023-26: intercept, four coefficients and cross-validated AUROC. Its lead weights define Ground and Burst on the leaderboard, and the 2015-22 calculator uses the same four inputs fit on that era. |
+| `v15_leaderboard.csv` | The published leaderboard: every qualified runner-season's Steal+, Burst and percentiles. |
+| `v15_players.json` | The data the site loads (league fits, validation and every player), written into docs/index.html. |
+| `v15_reliability.csv` | How much of one season's Steal+ is signal and how much is chance. |
+| `v15_reliability_top.csv` | The top runner-seasons, each with the range chance alone would produce. |
+| `v15_validation.csv` | The validation behind each claim the site makes about its season metrics. |

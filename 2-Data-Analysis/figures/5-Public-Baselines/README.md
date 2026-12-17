@@ -4,13 +4,14 @@ Published stolen-base models against this project, the input ladder, sprint spee
 
 | Figure | Used in |
 |---|---|
-| `Fig_cmp_baselines.png` | notebook; technical report (archived) |
-| `Fig_cmp_ladder.png` | notebook; technical report (archived) |
-| `Fig_cmp_league_rates.png` | notebook; technical report (archived) |
-| `Fig_cmp_mediation.png` | technical report (archived) |
-| `Fig_cmp_runner_level.png` | technical report (archived) |
-| `Fig_cmp_scenarios.png` | technical report (archived) |
-| `Fig_cmp_separation.png` | technical report (archived) |
-| `Fig_cmp_speed_by_season.png` | notebook; technical report (archived) |
-| `Fig_cmp_speed_vs_ground.png` | notebook; technical report (archived) |
-| `Fig_cmp_timeline.png` | notebook; technical report (archived) |
+| `Fig_public_baselines.png` | notebook; technical report (archived) |
+| `Fig_public_ladder.png` | notebook; technical report (archived) |
+| `Fig_public_league_rates.png` | notebook; technical report (archived) |
+| `Fig_public_mediation.png` | technical report (archived) |
+| `Fig_public_powers_runner_effects.png` | — |
+| `Fig_public_runner_level.png` | technical report (archived) |
+| `Fig_public_scenarios.png` | technical report (archived) |
+| `Fig_public_separation.png` | technical report (archived) |
+| `Fig_public_speed_by_season.png` | notebook; technical report (archived) |
+| `Fig_public_speed_vs_ground.png` | notebook; technical report (archived) |
+| `Fig_public_timeline.png` | notebook; technical report (archived) |

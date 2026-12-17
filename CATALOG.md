@@ -17,128 +17,138 @@ Every folder, data file, result and figure in the repository: what it is and whi
 
 | File | Key | Rows × cols | Used by | What it is |
 |---|---|---|---|---|
-| `DF_v7_SSSI.csv` | runner_id, season | 673 × 66 | ingest.py, research.py, webapp.py | Legacy v7 season features (runner skill): an input to Raw_Season and the engines. |
-| `DF_v7_xSB_Outcome.csv` | runner_id, season | 1,300 × 14 | ingest.py | Legacy v7 expected-SB outcomes: an input to Raw_Season. |
-| `Raw_Attempt_Context.csv` | play_id | 13,422 × 9 | delivery.py, ingest.py, research.py | MLB-feed context per attempt: hand, batter side, pitch code, outs, inning. balls/strikes are post-pitch and score_diff end-of-PA: never inputs. |
-| `Raw_Attempts.csv` | play_id | 13,430 × 16 | delivery.py, ingest.py | Every tracked running event 2023+ from Savant's drawer (SB/CS + PK/BK/FB): runner, pitcher, catcher, base, result, lead at first move, ground gained to release. The canonical attempt order. |
-| `Raw_Opportunities.csv.gz` | play_id | 617,453 × 16 | build_paper.py, ingest.py, research.py | Every pitch with a runner on 1st and 2nd empty: the decision-model denominator. |
-| `Raw_Season.csv` | runner_id, season | 779 × 77 | build_paper.py, core.py, ingest.py, research.py, webapp.py | Runner-season table: sprint speed and running splits, SB, CS, attempts, team (v7 features + live overlay). |
-| `Raw_Statcast_Pitches.csv.gz` | play_id | 12,433 × 120 | ingest.py | The Statcast row (all columns) of every attempt pitch, matched via the MLB feed's (at_bat_number, pitch_number). |
-| `league_sb_rates.csv` | season | 12 × 7 | build_paper.py, ingest.py, research.py | MLB regular-season SB, CS, games, success % and attempts per game (StatsAPI, all 30 teams). |
-| `people.csv` | player_id | 879 × 2 | ingest.py, research.py | MLB names for every runner and batter id (StatsAPI). |
-| `poptime.csv` | catcher_id, season | 952 × 8 | core.py, ingest.py, research.py, webapp.py | Savant catcher pop time, arm strength and exchange. |
-| `sprint_speed.csv` | runner_id, season | 6,671 × 3 | analysis.ipynb, build_notebook.py, build_paper.py, core.py, ingest.py, paper.py, research.py, webapp.py | Statcast sprint speed for every runner. |
+| `DF_v7_SSSI.csv` | runner_id, season | 673 × 66 | ingest.py, research.py, webapp.py | The frozen v7 season features (runner skill), an input to Raw_Season and the engines. |
+| `DF_v7_xSB_Outcome.csv` | runner_id, season | 1,300 × 14 | ingest.py | The frozen v7 expected stolen-base outcomes, an input to Raw_Season. |
+| `Raw_Attempt_Context.csv` | play_id | 13,422 × 10 | delivery.py, ingest.py, research.py | Context from the MLB feed for each attempt: the pitcher's hand, the batter's side, the pitch code, outs, inning and disengagements. Its balls and strikes are recorded after the pitch and its score after the plate appearance, so neither is ever a model input. |
+| `Raw_Attempts.csv` | play_id | 13,430 × 16 | delivery.py, ingest.py | Every tracked running event since 2023 from Savant's running-game drawer: stolen bases and caught stealing, plus pickoffs (PK), balks (BK) and disengagements (FB). Each row has the runner, pitcher, catcher, base, result, lead at first move and ground gained to release, and this file sets the attempt order every other table follows. |
+| `Raw_Opportunities.csv.gz` | play_id | 617,453 × 16 | build_paper.py, ingest.py, research.py | Every pitch thrown with a runner on first and second base open: the denominator of the decision model. |
+| `Raw_Season.csv` | runner_id, season | 779 × 77 | build_paper.py, core.py, ingest.py, research.py, webapp.py | One row per runner-season: sprint speed and running splits, stolen bases, caught stealing, attempts and team (the v7 features plus a live overlay). |
+| `Raw_Statcast_Pitches.csv.gz` | play_id | 12,433 × 120 | ingest.py | The full Statcast row for the pitch of every attempt, matched through the MLB feed's at-bat and pitch numbers. |
+| `Raw_Statcast_xCS.csv` | play_id | 13,367 × 6 | ingest.py | Statcast's own caught-stealing probability for each attempt (exp_cs), with the runner's distance from the base at his first move and as the pitch crosses the plate, and the pitchout and delayed-steal flags (Savant's catcher-throwing drawer). |
+| `league_sb_rates.csv` | season | 12 × 7 | build_paper.py, ingest.py, research.py | League-wide regular-season stolen bases, caught stealing, games, success rate and attempts per game, from the MLB StatsAPI (all 30 teams). |
+| `people.csv` | player_id | 879 × 2 | ingest.py, research.py | The MLB name of every runner and batter id (MLB StatsAPI). |
+| `poptime.csv` | catcher_id, season | 952 × 8 | core.py, ingest.py, research.py, webapp.py | Each catcher's pop time, arm strength and exchange time by season, from Savant. |
+| `sprint_speed.csv` | runner_id, season | 6,671 × 3 | analysis.ipynb, build_notebook.py, build_paper.py, core.py, ingest.py, paper.py, research.py, webapp.py | Statcast sprint speed for every runner, by season. |
 | `statcast_csv_docs.csv` | field | 115 × 4 | ingest.py | Savant's own definition of each Statcast CSV field (baseballsavant.mlb.com/csv-docs). |
-| `team_map.csv` | runner_id, season | 779 × 3 | ingest.py | Runner's team by season (site display). |
+| `team_map.csv` | runner_id, season | 779 × 3 | ingest.py | Each runner's team by season, for the site's display. |
 
 ## 1-Data-Ingestion/data/meta: the per-season tables
 
 | File | Key | Rows × cols | Used by | What it is |
 |---|---|---|---|---|
-| `data_dictionary.csv` | column | 171 × 5 | analysis.ipynb, build_notebook.py, ingest.py | Every meta-table column: block, source, description, % non-null; dropped columns listed. |
-| `meta_2023.csv` | play_id + runner_id | 3,290 × 163 | analysis.ipynb, core.py | THE 2023 TABLE: one row per tracked running event, every Statcast field, MLB-feed context, season pop time and sprint speed, CV delivery time, video links, qa_flags. |
-| `meta_2024.csv` | play_id + runner_id | 3,359 × 163 | analysis.ipynb, core.py | THE 2024 TABLE: one row per tracked running event, every Statcast field, MLB-feed context, season pop time and sprint speed, CV delivery time, video links, qa_flags. |
-| `meta_2025.csv` | play_id + runner_id | 3,220 × 163 | analysis.ipynb, core.py | THE 2025 TABLE: one row per tracked running event, every Statcast field, MLB-feed context, season pop time and sprint speed, CV delivery time, video links, qa_flags. |
-| `meta_2026.csv` | play_id + runner_id | 3,561 × 163 | analysis.ipynb, core.py | THE 2026 TABLE: one row per tracked running event, every Statcast field, MLB-feed context, season pop time and sprint speed, CV delivery time, video links, qa_flags. |
+| `data_dictionary.csv` | column | 177 × 5 | analysis.ipynb, build_notebook.py, ingest.py | Every column of the meta tables: its block, source, description and share non-missing, with the dropped columns listed. |
+| `meta_2023.csv` | play_id + runner_id | 3,290 × 169 | analysis.ipynb, core.py | The 2023 table: one row per tracked running event, with every Statcast field, the MLB-feed context, the season's pop time and sprint speed, the delivery time measured from video, video links and quality-check flags. |
+| `meta_2024.csv` | play_id + runner_id | 3,359 × 169 | analysis.ipynb, core.py | The 2024 table: one row per tracked running event, with every Statcast field, the MLB-feed context, the season's pop time and sprint speed, the delivery time measured from video, video links and quality-check flags. |
+| `meta_2025.csv` | play_id + runner_id | 3,220 × 169 | analysis.ipynb, core.py | The 2025 table: one row per tracked running event, with every Statcast field, the MLB-feed context, the season's pop time and sprint speed, the delivery time measured from video, video links and quality-check flags. |
+| `meta_2026.csv` | play_id + runner_id | 3,561 × 169 | analysis.ipynb, core.py | The 2026 table: one row per tracked running event, with every Statcast field, the MLB-feed context, the season's pop time and sprint speed, the delivery time measured from video, video links and quality-check flags. |
 
 ## 1-Data-Ingestion/data/delivery: video delivery times
 
 | File | Key | Rows × cols | Used by | What it is |
 |---|---|---|---|---|
-| `delivery_2023.csv` | play_id | 3,065 × 19 | build_paper.py, core.py, ingest.py, research.py | CV delivery time for every 2023 SB/CS attempt: QA verdict, frames, delivery_s, confidence. |
-| `delivery_2024.csv` | play_id | 3,114 × 19 | build_paper.py, core.py, ingest.py, research.py | CV delivery time for every 2024 SB/CS attempt: QA verdict, frames, delivery_s, confidence. |
-| `delivery_2025.csv` | play_id | 2,997 × 19 | build_paper.py, core.py, ingest.py, research.py | CV delivery time for every 2025 SB/CS attempt: QA verdict, frames, delivery_s, confidence. |
-| `delivery_2026.csv` | play_id | 3,266 × 19 | build_paper.py, core.py, ingest.py, research.py | CV delivery time for every 2026 SB/CS attempt: QA verdict, frames, delivery_s, confidence. |
-| `delivery_gold.csv` | play_id | 50 × 16 | analysis.ipynb, build_notebook.py, build_paper.py, delivery.py, research.py | The CV scored on the 50 hand-labelled gold clips (accuracy check). |
+| `delivery_2023.csv` | play_id | 3,065 × 19 | build_paper.py, core.py, ingest.py, research.py | The pitcher's delivery time, measured from video, for every 2023 steal attempt: the quality-check verdict, frames, delivery_s and confidence. |
+| `delivery_2024.csv` | play_id | 3,114 × 19 | build_paper.py, core.py, ingest.py, research.py | The pitcher's delivery time, measured from video, for every 2024 steal attempt: the quality-check verdict, frames, delivery_s and confidence. |
+| `delivery_2025.csv` | play_id | 2,997 × 19 | build_paper.py, core.py, ingest.py, research.py | The pitcher's delivery time, measured from video, for every 2025 steal attempt: the quality-check verdict, frames, delivery_s and confidence. |
+| `delivery_2026.csv` | play_id | 3,266 × 19 | build_paper.py, core.py, ingest.py, research.py | The pitcher's delivery time, measured from video, for every 2026 steal attempt: the quality-check verdict, frames, delivery_s and confidence. |
+| `delivery_gold.csv` | play_id | 50 × 16 | analysis.ipynb, build_notebook.py, build_paper.py, delivery.py, research.py | The video timing scored against 50 hand-labelled clips: the accuracy check for delivery time. |
 
 ## Results: written by stealiq.py (2-Data-Analysis/results/<shelf>) and webapp.py (5-Live-Webapp/results)
 
 | File | Rows × cols | What it is |
 |---|---|---|
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_anatomy.csv` | 1 × 8 | The median steal of second: lead, ground gained, sprint speed, delivery, pitch flight, pop time (paper, Fig 1). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_breakeven.csv` | 6 × 7 | Break-even success rate for steals of second and third by outs (paper, Fig 2, Table A2). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_calibration_all.csv` | 71 × 5 | 2026 calibration bins of every model (paper, Fig 4B). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_calibration.csv` | 62 × 6 | 2026 calibration bins of the decision GLMM by base. |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_fixed.csv` | 42 × 16 | Decision GLMM fixed effects by base (paper, Fig 5, Table B2); rows with model = evaluation are the superseded decision-plus-ground-gained model. |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_forward.csv` | 8 × 13 | Decision GLMM forecast test by base against simpler pre-pitch models (calibration quoted in paper §4.3). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_players.csv` | 5,782 × 9 | Every player's shrunk effect in the decision model (paper, Table 5). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_value.csv` | 14 × 10 | 2026 runs per attempt by the decision model's margin over break-even, and go / hold totals (paper, Fig 10). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_decision_variance.csv` | 12 × 11 | Decision GLMM random-intercept SDs with likelihood-ratio intervals (paper, Fig 9A, Table B3). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_forward_all.csv` | 8 × 17 | THE HEADLINE: every model fit on 2023-25 and scored on the same 2026 attempts: AUROC (clustered CI, by base), log-loss, Brier, calibration, paired difference from v16 (paper, Table 2, Fig 4). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_glmm_check.csv` | 13 × 6 | GLMM recovery on 20 simulated data sets and the statsmodels cross-check (paper, Table C1). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_greenlight.csv` | 256 × 20 | 2027 green-light list: each recent runner's predicted success by outs, average and tough battery (paper, Fig 11, Table 4). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_ground.csv` | 18 × 6 | Ground needed by release to clear each break-even rate, by base, outs and catcher, and the share of attempts reaching it (paper, Fig 6). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_influence.csv` | 42 × 10 | Each input's log-odds weight per SD (indicators 0 to 1), decision and success models, by base (paper, Fig 5). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_pop_choice.csv` | 2 × 5 | Steals of third: pop time to third vs to second in the decision model, same attempts (paper, Table C3). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_re24.csv` | 96 × 6 | Runs to the end of the half-inning by season and base-out state: the run-expectancy table (paper, Appendix A). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_roc.csv` | 1,407 × 3 | ROC curves of every model on 2026 (paper, Fig 4A). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_runner_speed.csv` | 1 × 9 | Runner-season speed vs success: correlation with and without Josh Naylor, binomial noise, reliability, true SD, corrected r (paper, Fig 8). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_speed_2b.csv` | 4 × 12 | Sprint speed and steals of second by season: slope, p, swing, AUROC, runner-level r (paper, Fig 7). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_speed_bins.csv` | 11 × 15 | Steals of second by sprint-speed bin: stolen bases and caught stealing by season, success, runner-seasons, attempts per runner-season (paper, Table 3). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_success_cv.csv` | 6 × 7 | Choosing the success model: three specifications, five-fold CV on 2023-25 only, per base (paper, Table C2). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_success_fixed.csv` | 28 × 9 | Success GLMM fixed effects by base, 2023-26, with 10th/90th percentiles (paper, Table B1). |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_success_players.csv` | 2,890 × 8 | Every player's shrunk effect in the success model: skill net of the jump and the pitch. |
-| `2-Data-Analysis/results/1-Paper-GLMM/DF_paper_success_variance.csv` | 6 × 9 | Success GLMM random-intercept SDs with likelihood-ratio intervals (paper, Fig 9B, Table B3). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_base.csv` | 1 × 23 | Base-stolen test (technical report §3.3). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_base_slopes.csv` | 4 × 19 | Separate slopes for 2nd vs 3rd (rejected). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_engine_leak_fix.csv` | 27 × 6 | One-off record: v12/v13 before vs after the score-leak fix. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_final_trials.csv` | 200 × 11 | Every trial of the final Optuna study. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_forward.csv` | 4 × 11 | v16 forward test: train 2023–25, test 2026. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_leakage_audit.csv` | 11 × 4 | When each candidate input is known (technical report §2.6). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_meta.json` | — | v16 run summary: final params, importances, MLE coefficients, delivery beta. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_models.csv` | 6 × 20 | v16 HEADLINE: shipped → + pitch type → + base, tuned, isotonic (technical report §3.2). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_nested_choices.csv` | 5 × 9 | Configuration chosen in each outer fold. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_pop_prior.csv` | 2 × 6 | Same- vs prior-season pop time. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_recal.csv` | 15 × 14 | Drift recalibration methods (technical report §2.5). |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_v12_score_audit.csv` | 3 × 7 | One-off audit: v12 with no / end-of-PA / clean score. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_v13_score_audit.csv` | 3 × 9 | One-off audit: v13 with no / end-of-PA / clean score. |
-| `2-Data-Analysis/results/2-v16-Logistic/DF_v16_weights.csv` | 7 × 15 | v16 input weights on one scale (technical report §3.4). |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v12_AUC.csv` | 9 × 5 | v12 success engine: AUROC by feature block. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v12_Calibration.csv` | 20 × 6 | v12 calibration by decile. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v12_Validation.csv` | 3 × 5 | v12 under random / grouped / forward splits. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v13_Attempt.csv` | 6 × 7 | v13 decision engine: AUROC/AUPRC by block and split. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v13_Calibration.csv` | 10 × 5 | v13 forward calibration. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v13_SelectionEffect.csv` | 5 × 9 | Attempt rate by sprint-speed quintile. |
-| `2-Data-Analysis/results/3-Engines-v12-v13/DF_v13_SpeedPercentiles.csv` | 9 × 2 | Sprint-speed percentiles in the opportunity population. |
-| `2-Data-Analysis/results/4-Studies/DF_add_algo.csv` | 8 × 9 | Logistic vs splines vs XGBoost vs LightGBM (technical report §2.2). |
-| `2-Data-Analysis/results/4-Studies/DF_add_context_prepitch.csv` | 21 × 16 | Pre-pitch model with game context. |
-| `2-Data-Analysis/results/4-Studies/DF_add_delivery_beta.csv` | 6 × 25 | Delivery-time coefficient five ways (technical report §6.2). |
-| `2-Data-Analysis/results/4-Studies/DF_add_jump_metric.csv` | 8,557 × 14 | Per-attempt jump speed (technical report §6.4). |
-| `2-Data-Analysis/results/4-Studies/DF_add_jump_runners.csv` | 14 × 12 | Runners' ground split into jump-speed and pitcher-time parts. |
-| `2-Data-Analysis/results/4-Studies/DF_add_jump_tests.csv` | 37 × 7 | Jump-speed tests: decomposition, reliability, out-of-sample value. |
-| `2-Data-Analysis/results/4-Studies/DF_add_meta.json` | — | Verdict, reproduced coefficients, delivery summary. |
-| `2-Data-Analysis/results/4-Studies/DF_add_needle.csv` | 8 × 31 | Six pre-pitch inputs on one scale (technical report §6.3). |
-| `2-Data-Analysis/results/4-Studies/DF_add_pitchtype.csv` | 3 × 15 | Safe rate and observed − expected by pitch type (technical report §3.3). |
-| `2-Data-Analysis/results/4-Studies/DF_add_pitchtype_state.csv` | 36 × 11 | Pitch type × game state cells and interaction tests. |
-| `2-Data-Analysis/results/4-Studies/DF_add_prepitch.csv` | 12 × 11 | 2023 delivery profile in a pre-pitch model (technical report §6.3). |
-| `2-Data-Analysis/results/4-Studies/DF_add_prior_delivery.csv` | 33 × 8 | Earlier delivery as a pre-pitch input (technical report §6.5). |
-| `2-Data-Analysis/results/4-Studies/DF_add_speed_suppression.csv` | 31 × 24 | Speed coefficient M0–M3, mediation, random-effect fits, speed bands (technical report §4). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_baselines.csv` | 11 × 12 | Public baselines vs this model (technical report §5.2). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_ladder.csv` | 7 × 6 | What each input adds, and why (technical report §3.1). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_runner_level.csv` | 4 × 6 | Runner-season check of each model (technical report §5.4). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_scenarios.csv` | 4 × 9 | Four real runner-seasons under each model. |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_seasons.csv` | 12 × 11 | League success and attempts per game by season (technical report §1.4). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_speed_bins.csv` | 51 × 10 | Per season × 0.5 ft/s speed bin: attempts, SB, CS, runners, share safe with Wilson CI (technical report §4.4). |
-| `2-Data-Analysis/results/5-Public-Baselines/DF_cmp_speed_by_season.csv` | 5 × 25 | Sprint speed vs success by season and pooled: speed-only logit (clustered p), 10th→90th swing, AUROC, the same for ground gained, runner-level r (technical report §4.4). |
-| `5-Live-Webapp/results/DF_calculator.csv` | 29 × 9 | THE CALCULATOR: the success GLMM's fixed part per base, term by term as the page runs it, and its 2026 forward-test AUROC. |
-| `5-Live-Webapp/results/DF_perattempt_AUC.csv` | 4 × 2 | Per-attempt XGBoost AUROC ladder. |
-| `5-Live-Webapp/results/DF_perattempt_Importance.csv` | 8 × 2 | Per-attempt XGBoost feature importance. |
-| `5-Live-Webapp/results/DF_success_model.csv` | 6 × 3 | v15 four-input logistic on 2023-26 (intercept, 4 coefficients, CV AUROC): its lead weights define Ground and Burst. The 2015-22 calculator runs the same four inputs, fit on that era. |
-| `5-Live-Webapp/results/DF_v15_leaderboard.csv` | 514 × 19 | Published leaderboard: Steal+, Burst, percentiles. |
-| `5-Live-Webapp/results/DF_v15_reliability.csv` | 8 × 2 | How much of one season's Steal+ is signal vs chance. |
-| `5-Live-Webapp/results/DF_v15_reliability_top.csv` | 8 × 6 | Top runner-seasons with chance bands. |
-| `5-Live-Webapp/results/DF_v15_validation.csv` | 21 × 4 | Validation behind every season-metric claim. |
-| `5-Live-Webapp/results/v15_players.json` | — | The site payload (league fits, validation, players), synced into docs/index.html. |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_anatomy.csv` | 1 × 8 | The median steal of second: lead, ground gained, sprint speed, delivery time, pitch flight time and pop time (paper, Figure 1). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_break_even.csv` | 6 × 7 | The success rate a steal of second or third must beat to gain runs, by outs (paper, Figure 2, Table A2). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_break_even_by_count.csv` | 72 × 11 | The same break-even rate by base, outs and count, from the 288-state run expectancy of 2023-26 (paper, Limitations). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_calibration_all_models.csv` | 71 × 5 | Predicted against observed success in 2026, in bins, for every model (paper, Figure 4B). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_calibration.csv` | 62 × 6 | Predicted against observed success in 2026 for the decision model, in bins, by base. |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_cross_validation.csv` | 6 × 8 | How the count enters the decision model, chosen by five-fold cross-validation on 2023-25 (paper, Table C4). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_fixed_effects.csv` | 46 × 16 | The decision model's fixed effects for each base (paper, Figure 5, Table B2). Rows with model = evaluation belong to the retired decision-plus-ground-gained model. |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_forward_test.csv` | 8 × 13 | The decision model's forecast test for each base, against simpler before-the-pitch models (its calibration is quoted in paper §4.3). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_player_effects.csv` | 5,782 × 9 | Every player's shrunken effect in the decision model (paper, Table 5). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_value.csv` | 22 × 10 | Runs per attempt in 2026 by how far the decision model's prediction cleared the break-even bar, with go and hold totals (paper, Figure 10). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_decision_variance.csv` | 12 × 11 | How much runners, pitchers and catchers differ in the decision model, with likelihood-ratio intervals (paper, Figure 9A, Table B3). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_forward_test_all_models.csv` | 8 × 17 | The headline: every model fit on 2023-25 and scored on the same 2026 attempts, with AUROC (a runner-clustered interval, and by base), log loss, Brier score, calibration and the paired difference from v16 (paper, Table 2, Figure 4). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_green_light.csv` | 256 × 20 | The 2027 green-light list: each recent runner's predicted success by outs, against an average and a tough battery (paper, Figure 11, Table 4). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_ground.csv` | 18 × 6 | The ground a runner needs by release to clear each break-even rate, by base, outs and catcher, and the share of attempts that reach it (paper, Figure 6). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_influence.csv` | 54 × 10 | Each input's weight in log-odds per standard deviation (indicators 0 to 1), in the decision and success models, by base (paper, Figure 5). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_mixed_model_check.csv` | 13 × 6 | Proof of the mixed-model code: the estimates recovered from 20 simulated data sets, and a cross-check against statsmodels (paper, Table C1). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_pop_time_choice.csv` | 2 × 5 | Steals of third: pop time to third against pop time to second in the decision model, on the same attempts (paper, Table C3). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_recalibration.csv` | 4 × 16 | The calibration fix: each model before and after rescaling by a slope fitted out of fold on 2023-25, scored on 2026 (paper §4.3). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_roc_curves.csv` | 1,407 × 3 | The ROC curve of every model on 2026 (paper, Figure 4A). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_run_expectancy.csv` | 96 × 6 | Runs scored from each base-out state to the end of the half-inning, by season: the run-expectancy table (paper, Appendix A). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_run_expectancy_by_count.csv` | 1,152 × 7 | Runs to the end of the half-inning by season, base-out state and count (288 states), from the cached Statcast games. |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_runner_speed.csv` | 1 × 9 | Runner-season speed against success: the correlation with and without Josh Naylor, binomial noise, reliability, the true spread and the corrected correlation (paper, Figure 8). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_speed_bins.csv` | 11 × 15 | Steals of second by sprint-speed bin: stolen bases and caught stealing by season, success, runner-seasons and attempts per runner-season (paper, Table 3). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_speed_second_base.csv` | 4 × 12 | Sprint speed and steals of second, season by season: slope, p-value, swing, AUROC and the runner-level correlation (paper, Figure 7). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_success_cross_validation.csv` | 14 × 8 | Choosing the success model: each candidate specification scored by five-fold cross-validation on 2023-25 only, per base (paper, Table C2). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_success_fixed_effects.csv` | 38 × 9 | The success model's fixed effects for each base, 2023-26, with each input's 10th and 90th percentiles (paper, Table B1). |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_success_player_effects.csv` | 2,890 × 8 | Every player's shrunken effect in the success model: his skill once the jump and the pitch are accounted for. |
+| `2-Data-Analysis/results/1-Paper-GLMM/paper_success_variance.csv` | 6 × 9 | How much runners, pitchers and catchers differ in the success model (the random-intercept standard deviations), with likelihood-ratio intervals (paper, Figure 9B, Table B3). |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_base_slopes.csv` | 4 × 19 | Separate slopes for steals of second and third. Rejected. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_base_stolen.csv` | 1 × 23 | Whether the base being stolen (second or third) matters once the other inputs are in (technical report §3.3). |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_final_trials.csv` | 200 × 11 | Every trial of the final Optuna tuning run. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_forward_test.csv` | 4 × 11 | v16 trained on 2023-25 and tested on 2026. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_leakage_audit.csv` | 11 × 4 | When each candidate input becomes known, before or after the pitch (technical report §2.6). |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_models.csv` | 6 × 20 | The v16 headline: the shipped model, then adding pitch type, then the base, then tuning and isotonic calibration (technical report §3.2). |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_nested_choices.csv` | 5 × 9 | The configuration chosen in each outer fold of the nested cross-validation. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_pop_time_prior_season.csv` | 2 × 6 | The catcher's pop time from the same season against the season before. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_recalibration.csv` | 15 × 14 | Ways to correct the drift in predicted rates from one season to the next (technical report §2.5). |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_run_summary.json` | — | v16's run summary: the final settings, input importances, maximum-likelihood coefficients and the delivery-time coefficient. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_score_audit_v12.csv` | 3 × 7 | A one-off audit of v12 with no score, the end-of-plate-appearance score, and a clean start-of-plate-appearance score. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_score_audit_v13.csv` | 3 × 9 | The same one-off audit for v13. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_score_leak_fix.csv` | 27 × 6 | A one-off record of v12 and v13 before and after the leaked score was removed. |
+| `2-Data-Analysis/results/2-v16-Logistic/v16_weights.csv` | 7 × 15 | v16's input weights on one scale (technical report §3.4). |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v12_auroc_by_block.csv` | 9 × 5 | The v12 success engine's accuracy (AUROC) as each block of inputs is added. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v12_calibration.csv` | 20 × 6 | The v12 engine's predicted against observed success, by tenth of prediction. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v12_validation.csv` | 3 × 5 | The v12 engine tested three ways: random, grouped by player, and forward in time. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v13_attempt_decision.csv` | 6 × 7 | The v13 decision engine (does the runner go?): AUROC and precision-recall area by input block and split. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v13_calibration.csv` | 10 × 5 | The v13 engine's predicted against observed attempt rates in the forward test. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v13_selection_effect.csv` | 5 × 9 | How often runners attempt a steal, by fifth of sprint speed. |
+| `2-Data-Analysis/results/3-Engines-v12-v13/v13_speed_percentiles.csv` | 9 × 2 | Sprint-speed percentiles among the runners on first with second base open (the opportunities). |
+| `2-Data-Analysis/results/4-Studies/study_delivery_time.csv` | 6 × 25 | The pitcher's delivery time, measured from video, as an input: its coefficient estimated five ways (technical report §6.2). |
+| `2-Data-Analysis/results/4-Studies/study_disengagements.csv` | 2 × 16 | Disengagements so far in the plate appearance (pickoff throws and step-offs), added to the decision model and tested on 2026 (research.py §16). |
+| `2-Data-Analysis/results/4-Studies/study_expected_ground.csv` | 9 × 18 | Ground gained predicted from the runner's and pitcher's histories, and whether it improves the decision model on 2026 (research.py §13). |
+| `2-Data-Analysis/results/4-Studies/study_jump_runners.csv` | 14 × 12 | Each runner's ground gained, split into the part from his jump speed and the part from the pitcher's time. |
+| `2-Data-Analysis/results/4-Studies/study_jump_speed.csv` | 8,557 × 14 | Each attempt's jump speed (technical report §6.4). |
+| `2-Data-Analysis/results/4-Studies/study_jump_tests.csv` | 37 × 7 | Tests of jump speed: how ground gained splits into it, how repeatable it is, and what it adds out of sample. |
+| `2-Data-Analysis/results/4-Studies/study_learning_algorithms.csv` | 8 × 9 | Logistic regression against splines, XGBoost and LightGBM on the same attempts (technical report §2.2). |
+| `2-Data-Analysis/results/4-Studies/study_pitch_location.csv` | 3 × 14 | The pitch's speed and location added to the success model, tested on 2026 (research.py §15; paper, Limitations). |
+| `2-Data-Analysis/results/4-Studies/study_pitch_type.csv` | 3 × 15 | Success, and observed minus expected success, by pitch type (technical report §3.3). |
+| `2-Data-Analysis/results/4-Studies/study_pitch_type_by_state.csv` | 36 × 11 | Pitch type crossed with the game state, and tests of whether the two interact. |
+| `2-Data-Analysis/results/4-Studies/study_powers_summary.json` | — | The summary of the Powers et al. and speed-suppression study: the verdict, the reproduced coefficients of the shipped model, the M2 maximum-likelihood fit and the delivery-time test. |
+| `2-Data-Analysis/results/4-Studies/study_pre_pitch_context.csv` | 21 × 16 | A before-the-pitch model with the game context added. |
+| `2-Data-Analysis/results/4-Studies/study_pre_pitch_delivery.csv` | 12 × 11 | The pitcher's 2023 delivery profile as an input to a before-the-pitch model (technical report §6.3). |
+| `2-Data-Analysis/results/4-Studies/study_pre_pitch_inputs.csv` | 8 × 31 | Six before-the-pitch inputs on one scale, to see which moves the chance of success most (technical report §6.3). |
+| `2-Data-Analysis/results/4-Studies/study_prior_delivery.csv` | 33 × 8 | The pitcher's earlier delivery times as a before-the-pitch input (technical report §6.5). |
+| `2-Data-Analysis/results/4-Studies/study_speed_suppression.csv` | 31 × 24 | Sprint speed's coefficient across models M0 to M3, how much of it runs through ground gained (mediation), mixed-model fits and speed bands (technical report §4). |
+| `2-Data-Analysis/results/4-Studies/study_statcast_caught_stealing.csv` | 2 × 15 | The success model against Statcast's own caught-stealing probability, on the same 2026 attempts (research.py §16). |
+| `2-Data-Analysis/results/4-Studies/study_success_by_count.csv` | 60 × 9 | Success on steals of second by the count before the pitch, pooled and season by season, with Wilson intervals (research.py §14). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_baselines.csv` | 11 × 12 | Published stolen-base models against this one, on the same attempts (technical report §5.2). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_ladder.csv` | 7 × 6 | What each input adds, one at a time, and why (technical report §3.1). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_powers_runner_effects.csv` | 477 × 6 | Powers et al.'s Figure 5 rebuilt on our steals of second: each runner's sprint speed, attempts, share safe, his own random effect and his combined effect from their model refit here (literature.py, part 4). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_runner_level.csv` | 4 × 6 | Each model checked at the runner-season level (technical report §5.4). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_scenarios.csv` | 4 × 9 | Four real runner-seasons scored by each model. |
+| `2-Data-Analysis/results/5-Public-Baselines/public_seasons.csv` | 12 × 11 | The league's success rate and attempts per game, season by season (technical report §1.4). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_speed_bins.csv` | 51 × 10 | For each season and half-foot-per-second speed bin: attempts, stolen bases, caught stealing, runners, and the share safe with a Wilson interval (technical report §4.4). |
+| `2-Data-Analysis/results/5-Public-Baselines/public_speed_by_season.csv` | 5 × 25 | Sprint speed against success, by season and pooled: the speed-only logistic fit with clustered p-values, the swing from the 10th to the 90th percentile, AUROC, the same for ground gained, and the runner-level correlation (technical report §4.4). |
+| `5-Live-Webapp/results/calculator.csv` | 39 × 9 | The calculator on the live site: the success model's fixed part for each base, term by term exactly as the page computes it, with its accuracy (AUROC) on the 2026 forward test. |
+| `5-Live-Webapp/results/steal_drivers.csv` | 1,162 × 9 | What made each runner-season's steals work, from the success model: the share of his edge that came from his jump, speed, lead, the pitch, the catcher, the situation and his own extra skill. The leaderboard draws it as the "Made of" bar. |
+| `5-Live-Webapp/results/success_model.csv` | 6 × 3 | The v15 four-input logistic regression fit on 2023-26: intercept, four coefficients and cross-validated AUROC. Its lead weights define Ground and Burst on the leaderboard, and the 2015-22 calculator uses the same four inputs fit on that era. |
+| `5-Live-Webapp/results/v15_leaderboard.csv` | 514 × 19 | The published leaderboard: every qualified runner-season's Steal+, Burst and percentiles. |
+| `5-Live-Webapp/results/v15_players.json` | — | The data the site loads (league fits, validation and every player), written into docs/index.html. |
+| `5-Live-Webapp/results/v15_reliability.csv` | 8 × 2 | How much of one season's Steal+ is signal and how much is chance. |
+| `5-Live-Webapp/results/v15_reliability_top.csv` | 8 × 6 | The top runner-seasons, each with the range chance alone would produce. |
+| `5-Live-Webapp/results/v15_validation.csv` | 21 × 4 | The validation behind each claim the site makes about its season metrics. |
 
 ## Figures
 
 | Figure | Used in |
 |---|---|
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_anatomy.png` | paper, Figure 1; notebook |
-| `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_breakeven.png` | paper, Figure 2; notebook |
+| `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_break_even.png` | paper, Figure 2; notebook |
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_decision_value.png` | paper, Figure 10; notebook |
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_drivers.png` | paper, Figure 3; notebook; README |
-| `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_greenlight.png` | paper, Figure 11; notebook |
+| `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_green_light.png` | paper, Figure 11; notebook |
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_ground.png` | paper, Figure 6; notebook |
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_influence.png` | paper, Figure 5; notebook |
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_prediction.png` | paper, Figure 4; notebook |
@@ -147,31 +157,27 @@ Every folder, data file, result and figure in the repository: what it is and whi
 | `2-Data-Analysis/figures/1-Paper-GLMM/Fig_paper_variance.png` | paper, Figure 9; notebook |
 | `2-Data-Analysis/figures/2-v16-Logistic/Fig_v16_tuning.png` | notebook; technical report (archived) |
 | `2-Data-Analysis/figures/2-v16-Logistic/Fig_v16_weights.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v12_AUC.png` | notebook |
-| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v12_ROC.png` | — |
-| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v13_Attempt.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_delivery_beta.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_jump_decomp.png` | technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_jump_runners.png` | technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_jump_tests.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_needle.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_pitchtype.png` | — |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_prior_delivery.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/4-Studies/Fig_add_speed_suppression.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_baselines.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_ladder.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_league_rates.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_mediation.png` | technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_runner_level.png` | technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_scenarios.png` | technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_separation.png` | technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_speed_by_season.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_speed_vs_ground.png` | notebook; technical report (archived) |
-| `2-Data-Analysis/figures/5-Public-Baselines/Fig_cmp_timeline.png` | notebook; technical report (archived) |
-| `5-Live-Webapp/figures/Fig_AUC.png` | — |
-| `5-Live-Webapp/figures/Fig_Importance.png` | — |
-| `5-Live-Webapp/figures/Fig_Metric_Cards.png` | — |
-| `5-Live-Webapp/figures/Fig_ROC_Calculator.png` | notebook |
-| `5-Live-Webapp/figures/Fig_v15_Decomposition.png` | — |
-| `5-Live-Webapp/figures/Fig_v15_Evidence.png` | — |
-| `5-Live-Webapp/figures/Fig_v15_Reliability.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v12_auroc_by_block.png` | notebook |
+| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v12_roc_curve.png` | — |
+| `2-Data-Analysis/figures/3-Engines-v12-v13/Fig_v13_attempt_decision.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_delivery_time.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_jump_decomposition.png` | technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_jump_runners.png` | technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_jump_tests.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_pitch_type.png` | — |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_pre_pitch_inputs.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_prior_delivery.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/4-Studies/Fig_study_speed_suppression.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_baselines.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_ladder.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_league_rates.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_mediation.png` | technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_powers_runner_effects.png` | — |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_runner_level.png` | technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_scenarios.png` | technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_separation.png` | technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_speed_by_season.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_speed_vs_ground.png` | notebook; technical report (archived) |
+| `2-Data-Analysis/figures/5-Public-Baselines/Fig_public_timeline.png` | notebook; technical report (archived) |
+| `5-Live-Webapp/figures/Fig_calculator_roc.png` | notebook |
+| `5-Live-Webapp/figures/Fig_v15_reliability.png` | notebook; technical report (archived) |

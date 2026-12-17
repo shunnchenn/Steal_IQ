@@ -2,31 +2,35 @@
 
 Per-base logistic mixed models (GLMMs) with runner, pitcher and catcher random intercepts. The success model (inputs through the release of the pitch) is the best predictor of a steal; the decision model (pre-pitch inputs only) makes the go / hold call against the break-even rate. Written by `stealiq.py decide success popchoice paperfigs` (and `glmmcheck`), code in paper.py.
 
-**Headline.** Success GLMM: AUROC 0.791 (95% CI 0.772-0.808) on 3,145 attempts of 2026, fit on 2023-25; decision GLMM 0.629; v16 tuned 0.782 on the same attempts (DF_paper_forward_all.csv).
+**Headline.** Success GLMM: AUROC 0.803 (95% CI 0.785-0.821) on 3,145 attempts of 2026, fit on 2023-25; decision GLMM 0.635; v16 tuned 0.782 on the same attempts (paper_forward_test_all_models.csv).
 
 | File | What it is |
 |---|---|
-| `DF_paper_anatomy.csv` | The median steal of second: lead, ground gained, sprint speed, delivery, pitch flight, pop time (paper, Fig 1). |
-| `DF_paper_breakeven.csv` | Break-even success rate for steals of second and third by outs (paper, Fig 2, Table A2). |
-| `DF_paper_calibration_all.csv` | 2026 calibration bins of every model (paper, Fig 4B). |
-| `DF_paper_decision_calibration.csv` | 2026 calibration bins of the decision GLMM by base. |
-| `DF_paper_decision_fixed.csv` | Decision GLMM fixed effects by base (paper, Fig 5, Table B2); rows with model = evaluation are the superseded decision-plus-ground-gained model. |
-| `DF_paper_decision_forward.csv` | Decision GLMM forecast test by base against simpler pre-pitch models (calibration quoted in paper §4.3). |
-| `DF_paper_decision_players.csv` | Every player's shrunk effect in the decision model (paper, Table 5). |
-| `DF_paper_decision_value.csv` | 2026 runs per attempt by the decision model's margin over break-even, and go / hold totals (paper, Fig 10). |
-| `DF_paper_decision_variance.csv` | Decision GLMM random-intercept SDs with likelihood-ratio intervals (paper, Fig 9A, Table B3). |
-| `DF_paper_forward_all.csv` | THE HEADLINE: every model fit on 2023-25 and scored on the same 2026 attempts: AUROC (clustered CI, by base), log-loss, Brier, calibration, paired difference from v16 (paper, Table 2, Fig 4). |
-| `DF_paper_glmm_check.csv` | GLMM recovery on 20 simulated data sets and the statsmodels cross-check (paper, Table C1). |
-| `DF_paper_greenlight.csv` | 2027 green-light list: each recent runner's predicted success by outs, average and tough battery (paper, Fig 11, Table 4). |
-| `DF_paper_ground.csv` | Ground needed by release to clear each break-even rate, by base, outs and catcher, and the share of attempts reaching it (paper, Fig 6). |
-| `DF_paper_influence.csv` | Each input's log-odds weight per SD (indicators 0 to 1), decision and success models, by base (paper, Fig 5). |
-| `DF_paper_pop_choice.csv` | Steals of third: pop time to third vs to second in the decision model, same attempts (paper, Table C3). |
-| `DF_paper_re24.csv` | Runs to the end of the half-inning by season and base-out state: the run-expectancy table (paper, Appendix A). |
-| `DF_paper_roc.csv` | ROC curves of every model on 2026 (paper, Fig 4A). |
-| `DF_paper_runner_speed.csv` | Runner-season speed vs success: correlation with and without Josh Naylor, binomial noise, reliability, true SD, corrected r (paper, Fig 8). |
-| `DF_paper_speed_2b.csv` | Sprint speed and steals of second by season: slope, p, swing, AUROC, runner-level r (paper, Fig 7). |
-| `DF_paper_speed_bins.csv` | Steals of second by sprint-speed bin: stolen bases and caught stealing by season, success, runner-seasons, attempts per runner-season (paper, Table 3). |
-| `DF_paper_success_cv.csv` | Choosing the success model: three specifications, five-fold CV on 2023-25 only, per base (paper, Table C2). |
-| `DF_paper_success_fixed.csv` | Success GLMM fixed effects by base, 2023-26, with 10th/90th percentiles (paper, Table B1). |
-| `DF_paper_success_players.csv` | Every player's shrunk effect in the success model: skill net of the jump and the pitch. |
-| `DF_paper_success_variance.csv` | Success GLMM random-intercept SDs with likelihood-ratio intervals (paper, Fig 9B, Table B3). |
+| `paper_anatomy.csv` | The median steal of second: lead, ground gained, sprint speed, delivery time, pitch flight time and pop time (paper, Figure 1). |
+| `paper_break_even.csv` | The success rate a steal of second or third must beat to gain runs, by outs (paper, Figure 2, Table A2). |
+| `paper_break_even_by_count.csv` | The same break-even rate by base, outs and count, from the 288-state run expectancy of 2023-26 (paper, Limitations). |
+| `paper_calibration_all_models.csv` | Predicted against observed success in 2026, in bins, for every model (paper, Figure 4B). |
+| `paper_decision_calibration.csv` | Predicted against observed success in 2026 for the decision model, in bins, by base. |
+| `paper_decision_cross_validation.csv` | How the count enters the decision model, chosen by five-fold cross-validation on 2023-25 (paper, Table C4). |
+| `paper_decision_fixed_effects.csv` | The decision model's fixed effects for each base (paper, Figure 5, Table B2). Rows with model = evaluation belong to the retired decision-plus-ground-gained model. |
+| `paper_decision_forward_test.csv` | The decision model's forecast test for each base, against simpler before-the-pitch models (its calibration is quoted in paper §4.3). |
+| `paper_decision_player_effects.csv` | Every player's shrunken effect in the decision model (paper, Table 5). |
+| `paper_decision_value.csv` | Runs per attempt in 2026 by how far the decision model's prediction cleared the break-even bar, with go and hold totals (paper, Figure 10). |
+| `paper_decision_variance.csv` | How much runners, pitchers and catchers differ in the decision model, with likelihood-ratio intervals (paper, Figure 9A, Table B3). |
+| `paper_forward_test_all_models.csv` | The headline: every model fit on 2023-25 and scored on the same 2026 attempts, with AUROC (a runner-clustered interval, and by base), log loss, Brier score, calibration and the paired difference from v16 (paper, Table 2, Figure 4). |
+| `paper_green_light.csv` | The 2027 green-light list: each recent runner's predicted success by outs, against an average and a tough battery (paper, Figure 11, Table 4). |
+| `paper_ground.csv` | The ground a runner needs by release to clear each break-even rate, by base, outs and catcher, and the share of attempts that reach it (paper, Figure 6). |
+| `paper_influence.csv` | Each input's weight in log-odds per standard deviation (indicators 0 to 1), in the decision and success models, by base (paper, Figure 5). |
+| `paper_mixed_model_check.csv` | Proof of the mixed-model code: the estimates recovered from 20 simulated data sets, and a cross-check against statsmodels (paper, Table C1). |
+| `paper_pop_time_choice.csv` | Steals of third: pop time to third against pop time to second in the decision model, on the same attempts (paper, Table C3). |
+| `paper_recalibration.csv` | The calibration fix: each model before and after rescaling by a slope fitted out of fold on 2023-25, scored on 2026 (paper §4.3). |
+| `paper_roc_curves.csv` | The ROC curve of every model on 2026 (paper, Figure 4A). |
+| `paper_run_expectancy.csv` | Runs scored from each base-out state to the end of the half-inning, by season: the run-expectancy table (paper, Appendix A). |
+| `paper_run_expectancy_by_count.csv` | Runs to the end of the half-inning by season, base-out state and count (288 states), from the cached Statcast games. |
+| `paper_runner_speed.csv` | Runner-season speed against success: the correlation with and without Josh Naylor, binomial noise, reliability, the true spread and the corrected correlation (paper, Figure 8). |
+| `paper_speed_bins.csv` | Steals of second by sprint-speed bin: stolen bases and caught stealing by season, success, runner-seasons and attempts per runner-season (paper, Table 3). |
+| `paper_speed_second_base.csv` | Sprint speed and steals of second, season by season: slope, p-value, swing, AUROC and the runner-level correlation (paper, Figure 7). |
+| `paper_success_cross_validation.csv` | Choosing the success model: each candidate specification scored by five-fold cross-validation on 2023-25 only, per base (paper, Table C2). |
+| `paper_success_fixed_effects.csv` | The success model's fixed effects for each base, 2023-26, with each input's 10th and 90th percentiles (paper, Table B1). |
+| `paper_success_player_effects.csv` | Every player's shrunken effect in the success model: his skill once the jump and the pitch are accounted for. |
+| `paper_success_variance.csv` | How much runners, pitchers and catchers differ in the success model (the random-intercept standard deviations), with likelihood-ratio intervals (paper, Figure 9B, Table B3). |

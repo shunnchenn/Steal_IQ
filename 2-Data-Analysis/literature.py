@@ -7,10 +7,13 @@ literature.py — the numbers behind LITERATURE.md: published stolen-base models
      runner on first only, no 3-2 two-out counts, runners with 3+ attempts; lead - 10, sprint speed - 27, arm - 80;
      season factor; random intercepts for runner, pitcher and catcher. Then the same model + ground gained by release.
   2. Both fit on 2023-25 and scored on the paper's 2026 forward-test attempts (player effects for returning players),
-     next to the rows of DF_paper_forward_all.csv, as AUROC and deviance explained (1 - log-loss / league-rate log-loss).
+     next to the rows of paper_forward_test_all_models.csv, as AUROC and deviance explained (1 - log-loss / league-rate log-loss).
   3. Every model's weights in log-odds per SD of each input on our steals of second.
+  4. Their Figure 5 (right panel) rebuilt: each runner's sprint speed against his combined effect (speed weight x speed
+     + his random effect) from the refit in 1, with the R-squared by how many attempts the runner has. Writes
+     public_powers_runner_effects.csv and Fig_public_powers_runner_effects.png.
 
-Usage:  python3 literature.py        (~3 minutes; prints only, writes nothing)
+Usage:  python3 literature.py        (~3 minutes; prints 1-4, writes only the two files of 4)
 """
 import sys, time
 from pathlib import Path
@@ -18,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np, pandas as pd
 from sklearn.metrics import roc_auc_score, log_loss
 import paper as P
-from core import baseline_rows, res_path
+from core import baseline_rows, res_path, fig_path
 
 YEARS = ["y2024", "y2025", "y2026"]
 SPECS = {"Powers spec (lead, speed, arm)": ["lead_c", "speed_c", "arm_c"],
@@ -47,14 +50,14 @@ def fit(a, terms):
 
 def main():
     t0 = time.time()
-    a = powers_filters(powers_rows("2B")); fits = {}
+    a = powers_filters(powers_rows("2B")); fits, models = {}, {}
     print(f"1. Steals of second after Powers' filters: {len(a):,} (success {a.y.mean():.3f})")
     for name, terms in SPECS.items():
-        m, _ = fit(a, YEARS + terms); fits[name] = dict(zip(["intercept"] + YEARS + terms, m.beta))
+        m, lev = fit(a, YEARS + terms); models[name] = m, lev; fits[name] = dict(zip(["intercept"] + YEARS + terms, m.beta))
         print(f"   {name}: " + ", ".join(f"{t} {b:+.3f} (SE {s:.3f})" for t, b, s in zip(["intercept"] + YEARS + terms, m.beta, m.se)
                                         if t not in YEARS) + " | SD runner/pitcher/catcher " + "/".join(f"{s:.3f}" for s in m.sigma))
 
-    F = pd.read_csv(res_path("DF_paper_forward_all.csv")).set_index("model"); ll0 = F.loc["League success rate", "log_loss"]
+    F = pd.read_csv(res_path("paper_forward_test_all_models.csv")).set_index("model"); ll0 = F.loc["League success rate", "log_loss"]
     scored = []
     for base in ["2B", "3B"]:
         b = powers_rows(base); tr, te = b[b.season <= 2025], b[b.season == 2026].copy()
@@ -73,8 +76,8 @@ def main():
     s2 = P.success_rows("2B")
     sd = dict(lead=s2.lead_raw.std(), speed=s2.speed_raw.std(), arm=s2.arm.std(), pop=(s2.pop_raw / 10).std(),
               gain=s2.gain_raw.std(), jump=baseline_rows().jump_speed.std())
-    D = pd.read_csv(res_path("DF_paper_decision_fixed.csv")); D = D[(D.base == "2B") & (D.model == "decision")].set_index("term").beta
-    S = pd.read_csv(res_path("DF_paper_success_fixed.csv")); S = S[S.base == "2B"].set_index("term").beta
+    D = pd.read_csv(res_path("paper_decision_fixed_effects.csv")); D = D[(D.base == "2B") & (D.model == "decision")].set_index("term").beta
+    S = pd.read_csv(res_path("paper_success_fixed_effects.csv")); S = S[S.base == "2B"].set_index("term").beta
     PW, PG = fits["Powers spec (lead, speed, arm)"], fits["+ ground gained"]
     W = {"Powers et al. v2 (published)": dict(lead=0.14, speed=0.18, arm=-0.06),
          "Powers spec, refit here": dict(lead=PW["lead_c"], speed=PW["speed_c"], arm=PW["arm_c"]),
@@ -87,7 +90,43 @@ def main():
     print("3. SDs on our steals of second: " + ", ".join(f"{k} {v:.3f}" for k, v in sd.items()))
     print("   log-odds per SD (per-unit weight x our SD; pop per second, so the SD is in seconds):")
     print(T.round(2).to_string())
+    runner_effects(a, *models["Powers spec (lead, speed, arm)"])
     print(f"done in {time.time() - t0:.0f} s")
+
+
+def runner_effects(a, m, lev):
+    """Powers et al.'s Figure 5 on our data. A runner's combined effect is the speed weight times his sprint speed (centred
+    on the runners' average) plus his random effect, which the model shrinks toward zero when he has few attempts. So the
+    R-squared against speed is high for runners the model knows little about and falls as attempts grow."""
+    import matplotlib; matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    terms = YEARS + SPECS["Powers spec (lead, speed, arm)"]
+    b_speed, sigma_runner = m.beta[1 + terms.index("speed_c")], np.exp(m.logsig[0])   # runner block is first in P.GROUPS
+    R = a.groupby("runner_id").agg(speed=("speed_raw", "mean"), attempts=("y", "size"), safe=("y", "mean")).loc[lev["runner_id"]]
+    R["own_effect"] = sigma_runner * m.v[:m.sizes[0]]
+    R["combined_effect"] = b_speed * (R.speed - R.speed.mean()) + R.own_effect
+    r2 = lambda d: np.corrcoef(d.speed, d.combined_effect)[0, 1] ** 2
+    r_attempt = np.corrcoef(a.speed_raw, a.y)[0, 1]
+    print(f"4. Figure 5 rebuilt: {len(R)} runners, R-squared {r2(R):.2f} (Powers: 0.84); per attempt r(speed, safe) {r_attempt:.3f}")
+    print(f"   spread of runners' own effects {R.own_effect.std():.3f} against the model's {sigma_runner:.3f} (shrinkage)")
+    for lo, hi in [(3, 9), (10, 29), (30, 10**6)]:
+        d = R[R.attempts.between(lo, hi)]
+        print(f"   runners with {lo}{'+' if hi > 999 else f'-{hi}'} attempts: {len(d)}, own-effect spread {d.own_effect.std():.3f}, R-squared {r2(d):.2f}")
+    R.round(4).to_csv(res_path("public_powers_runner_effects.csv"))
+
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4.6), dpi=170)
+    ax[0].scatter(R.speed, R.combined_effect, s=14, alpha=.55, color="#2A78D6", lw=0)
+    ax[0].set(title="Runner Effects on Our Data, 2023-26", xlabel="Sprint speed (ft/s)", ylabel="Effect on log-odds of a stolen base")
+    ax[0].text(.03, .95, f"{len(R)} runners\nR² = {r2(R):.2f} (Powers et al.: 0.84)", transform=ax[0].transAxes, va="top")
+    tenths = a.groupby(pd.qcut(a.speed_raw, 10), observed=True).agg(speed=("speed_raw", "mean"), safe=("y", "mean"))
+    jitter = np.random.default_rng(0).uniform(-.08, .08, len(a))
+    ax[1].scatter(a.speed_raw, a.y + jitter, s=3, alpha=.08, color="#888888", lw=0)
+    ax[1].plot(tenths.speed, tenths.safe, "o-", color="#EB6834")
+    ax[1].set(title="Same Data, One Dot per Attempt", xlabel="Sprint speed (ft/s)", ylabel="Safe (1) or out (0)", yticks=[0, .25, .5, .75, 1])
+    ax[1].text(.03, .62, f"{len(a):,} attempts\nr = {r_attempt:.2f}\norange: share safe\nin each tenth of speed", transform=ax[1].transAxes, va="top")
+    for x in ax:
+        x.grid(alpha=.25); x.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(fig_path("Fig_public_powers_runner_effects.png")); plt.close(fig)
 
 
 if __name__ == "__main__":

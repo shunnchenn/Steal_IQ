@@ -95,9 +95,9 @@ score at the *end* of the plate appearance, so neither is ever an input (§2.6 o
 and score sit beside them in the meta table.
 """)
 code(r"""
-fig("Fig_cmp_timeline.png")
-lg = show("DF_cmp_seasons.csv", cols=["season", "SB", "CS", "success_pct", "attempts_per_game", "tracked_success"], query="season >= 2021")
-fig("Fig_cmp_league_rates.png")
+fig("Fig_public_timeline.png")
+lg = show("public_seasons.csv", cols=["season", "SB", "CS", "success_pct", "attempts_per_game", "tracked_success"], query="season >= 2021")
+fig("Fig_public_league_rates.png")
 """)
 
 # ── A2 the race ──
@@ -111,7 +111,7 @@ lead at the first move.
 """)
 code(r"""
 if RERUN: IQ.run_decide(); IQ.run_success(); IQ.pop_choice(); IQ.run_paperfigs()
-show("DF_paper_anatomy.csv")
+show("paper_anatomy.csv")
 fig("Fig_paper_anatomy.png", 760)
 """)
 md(r"""
@@ -125,8 +125,8 @@ state-specific bar. *Live:* the RE24 table.
 code(r"""
 RE = IQ.re24(range(2023, 2027))
 display(pd.Series(RE).unstack(1).reindex(["___", "1__", "_2_", "__3", "12_", "1_3", "_23", "123"]).round(3))
-show("DF_paper_breakeven.csv")
-fig("Fig_paper_breakeven.png", 760)
+show("paper_break_even.csv")
+fig("Fig_paper_break_even.png", 760)
 """)
 md(r"""
 ## 4 · The jump decides; speed decides who runs (paper §4.2)
@@ -143,8 +143,8 @@ specification is chosen by five-fold CV on 2023–25 (first table). Every model 
 the same 2026 attempts; the success model uses each 2026 attempt's measured ground gained and pitch type.
 """)
 code(r"""
-show("DF_paper_success_cv.csv")
-show("DF_paper_forward_all.csv", cols=["model", "n", "auroc", "auroc_lo", "auroc_hi", "auroc_2b", "auroc_3b", "log_loss",
+show("paper_success_cross_validation.csv")
+show("paper_forward_test_all_models.csv", cols=["model", "n", "auroc", "auroc_lo", "auroc_hi", "auroc_2b", "auroc_3b", "log_loss",
                                        "cal_slope", "d_auroc_vs_v16_tuned", "d_lo", "d_hi"])
 fig("Fig_paper_prediction.png", 760)
 """)
@@ -155,17 +155,17 @@ Each input's weight in log-odds per standard deviation (indicators 0 to 1), befo
 third use the catcher's pop time to third, which fits them better than pop time to second (last table).
 """)
 code(r"""
-show("DF_paper_influence.csv", cols=["model", "base", "term", "sd", "beta", "per_sd", "lo", "hi"])
+show("paper_influence.csv", cols=["model", "base", "term", "sd", "beta", "per_sd", "lo", "hi"])
 fig("Fig_paper_influence.png", 760)
-show("DF_paper_success_fixed.csv", cols=["base", "term", "beta", "se", "p", "p10", "p90"])
-show("DF_paper_decision_fixed.csv", cols=["base", "model", "term", "beta", "se", "p", "p10", "p90"], query="model == 'decision'")
-show("DF_paper_pop_choice.csv")
+show("paper_success_fixed_effects.csv", cols=["base", "term", "beta", "se", "p", "p10", "p90"])
+show("paper_decision_fixed_effects.csv", cols=["base", "model", "term", "beta", "se", "p", "p10", "p90"], query="model == 'decision'")
+show("paper_pop_time_choice.csv")
 """)
 md(r"""
 ## 7 · What it takes to be safe (paper §4.5)
 """)
 code(r"""
-show("DF_paper_ground.csv")
+show("paper_ground.csv")
 fig("Fig_paper_ground.png", 760)
 """)
 md(r"""
@@ -175,10 +175,10 @@ Season by season (attempts pooled in 0.5 ft/s bins), the counts behind the bins,
 success rate against his speed, with the correlation corrected for the binomial noise in a season's success rate.
 """)
 code(r"""
-show("DF_paper_speed_2b.csv")
+show("paper_speed_second_base.csv")
 fig("Fig_paper_speed.png", 760)
-show("DF_paper_speed_bins.csv")
-show("DF_paper_runner_speed.csv")
+show("paper_speed_bins.csv")
+show("paper_runner_speed.csv")
 fig("Fig_paper_runners.png", 760)
 """)
 md(r"""
@@ -187,17 +187,17 @@ md(r"""
 Random-intercept SDs with 95% likelihood-ratio intervals; the fitting code is checked on 20 simulated data sets (last table).
 """)
 code(r"""
-show("DF_paper_decision_variance.csv", cols=["base", "model", "group", "levels", "sigma", "lo", "hi", "pp_plus_1sd"], query="model == 'decision'")
-show("DF_paper_success_variance.csv", cols=["base", "group", "levels", "sigma", "lo", "hi", "pp_plus_1sd"])
+show("paper_decision_variance.csv", cols=["base", "model", "group", "levels", "sigma", "lo", "hi", "pp_plus_1sd"], query="model == 'decision'")
+show("paper_success_variance.csv", cols=["base", "group", "levels", "sigma", "lo", "hi", "pp_plus_1sd"])
 fig("Fig_paper_variance.png", 760)
-show("DF_paper_glmm_check.csv")
+show("paper_mixed_model_check.csv")
 """)
 md(r"""
 ## 10 · The calls, scored on 2026 (paper §4.8)
 """)
 code(r"""
-show("DF_paper_decision_forward.csv", cols=["base", "model", "log_loss", "auroc", "auroc_lo", "auroc_hi", "cal_intercept", "cal_slope"])
-show("DF_paper_decision_value.csv", cols=["base", "margin_pts", "n", "success", "mean_p", "mean_be", "runs_per_attempt", "runs_se", "total_runs"])
+show("paper_decision_forward_test.csv", cols=["base", "model", "log_loss", "auroc", "auroc_lo", "auroc_hi", "cal_intercept", "cal_slope"])
+show("paper_decision_value.csv", cols=["base", "margin_pts", "n", "success", "mean_p", "mean_be", "runs_per_attempt", "runs_se", "total_runs"])
 fig("Fig_paper_decision_value.png", 760)
 """)
 md(r"""
@@ -207,11 +207,11 @@ Green light: clears the one-out break-even rate even against a battery one SD to
 average battery; hold: below it even against an average battery.
 """)
 code(r"""
-G = pd.read_csv(IQ.res_path("DF_paper_greenlight.csv")); G = G[G.base == "2B"].copy(); be = G.be_1out.iloc[0]
+G = pd.read_csv(IQ.res_path("paper_green_light.csv")); G = G[G.base == "2B"].copy(); be = G.be_1out.iloc[0]
 G["call"] = np.where(G.p_tough_1out >= be, "green light", np.where(G.p_1out >= be, "battery-dependent", "hold"))
 display(G.call.value_counts())
 display(G.sort_values("p_1out", ascending=False)[["name", "attempts_2025_26", "speed", "p_1out", "p_tough_1out", "call"]].head(15).round(3))
-fig("Fig_paper_greenlight.png", 760)
+fig("Fig_paper_green_light.png", 760)
 """)
 md(r"""
 # Part B · Earlier analyses (the archived technical report)
@@ -245,9 +245,9 @@ display(one[["player_name", "season", "sprint_speed", "sb_attempts", "net_sb", "
 """)
 code(r"""
 if RERUN: IQ.run_v15()          # leaderboard, validation, reliability, the shipped calculator, the site payload
-show("DF_v15_validation.csv")
-show("DF_v15_reliability.csv")
-fig("Fig_v15_Reliability.png")
+show("v15_validation.csv")
+show("v15_reliability.csv")
+fig("Fig_v15_reliability.png")
 """)
 
 # ── 3 the calculator and why LR ──
@@ -262,7 +262,7 @@ confidence intervals resample runners (post-pitch) or pitchers (pre-pitch).
 """)
 code(r"""
 if RERUN: IQ.run_algo()
-show("DF_add_algo.csv", cols=["features", "learner", "n", "auroc", "brier", "auroc_vs_logistic", "ci_lo", "ci_hi"])
+show("study_learning_algorithms.csv", cols=["features", "learner", "n", "auroc", "brier", "auroc_vs_logistic", "ci_lo", "ci_hi"])
 """)
 md(r"""
 **More inputs in a boosted engine vs the right inputs in a logistic.** The earlier v12 engine is XGBoost on 18 inputs
@@ -271,8 +271,8 @@ forward-in-time AUROC with the 7-input v16 logistic in §4.
 """)
 code(r"""
 if RERUN: IQ.run_v12(); IQ.run_v13()
-show("DF_v12_AUC.csv"); show("DF_v12_Validation.csv")
-fig("Fig_v12_AUC.png", 700)
+show("v12_auroc_by_block.csv"); show("v12_validation.csv")
+fig("Fig_v12_auroc_by_block.png", 700)
 """)
 md(r"""
 **The shipped calculator (v15)** — speed, lead at first move, ground gained to release, catcher pop time — and its
@@ -281,12 +281,12 @@ or slope correction (Platt) cannot fix it; isotonic regression bends with it. Sc
 (nested), it removes the off-target deciles at a cost of a few thousandths of AUROC.
 """)
 code(r"""
-sm = show("DF_success_model.csv")
+sm = show("success_model.csv")
 h = IQ.SITE.read_text(encoding="utf-8")
 payload = json.loads(h.split("/*__SUCCESS_MODEL__*/", 1)[1].split("/*__END_SUCCESS_MODEL__*/", 1)[0])
 print({k: payload[k] for k in ["n", "auc", "auc_cal", "brier", "brier_cal", "ece_raw", "ece_cal", "bad_deciles_raw", "bad_deciles_cal"]})
 print(f"isotonic map shipped to the browser: {len(payload['calibration']['x'])} breakpoints")
-fig("Fig_ROC_Calculator.png", 520)
+fig("Fig_calculator_roc.png", 520)
 """)
 
 # ── 4 inputs and v16 ──
@@ -299,8 +299,8 @@ lead) — then the pitch thrown and the base.
 """)
 code(r"""
 if RERUN: IQ.run_baselines()
-show("DF_cmp_ladder.csv", cols=["step", "why", "auroc", "gain", "log_loss"])
-fig("Fig_cmp_ladder.png")
+show("public_ladder.csv", cols=["step", "why", "auroc", "gain", "log_loss"])
+fig("Fig_public_ladder.png")
 """)
 md(r"""
 **v16 = the shipped 4 inputs + pitch type + base**, with a leakage audit, a nested Optuna search over the logistic's design
@@ -310,16 +310,16 @@ The search uses two parallel workers, so the chosen settings can differ slightly
 """)
 code(r"""
 if RERUN: IQ.run_v16(60, 200); IQ.run_v16_checks()    # ~40 min
-show("DF_v16_models.csv", cols=["model", "auroc", "log_loss", "brier", "ece", "bad_deciles", "d_auc_vs_shipped",
+show("v16_models.csv", cols=["model", "auroc", "log_loss", "brier", "ece", "bad_deciles", "d_auc_vs_shipped",
                                 "d_auc1_lo", "d_auc1_hi", "d_auc_vs_v16default", "d_auc2_lo", "d_auc2_hi"])
-show("DF_v16_forward.csv", cols=["model", "auroc", "log_loss", "ece", "n", "test"])
+show("v16_forward_test.csv", cols=["model", "auroc", "log_loss", "ece", "n", "test"])
 fig("Fig_v16_tuning.png")
 """)
 code(r"""
-show("DF_v16_leakage_audit.csv")
-show("DF_v16_base.csv", cols=["n", "n_3b", "safe_2b", "safe_3b", "auroc_v16", "auroc_v16_plus_base", "d_auroc", "d_auroc_lo",
+show("v16_leakage_audit.csv")
+show("v16_base_stolen.csv", cols=["n", "n_3b", "safe_2b", "safe_3b", "auroc_v16", "auroc_v16_plus_base", "d_auroc", "d_auroc_lo",
                               "d_auroc_hi", "or_3b", "or_3b_lo", "or_3b_hi", "mean_lead_2b", "mean_lead_3b"])
-show("DF_v16_weights.csv", cols=["variable", "unit", "logodds_per_unit", "or_per_unit", "logodds_per_sd", "or_per_sd",
+show("v16_weights.csv", cols=["variable", "unit", "logodds_per_unit", "or_per_unit", "logodds_per_sd", "or_per_sd",
                                  "share_of_weight", "swing_pp", "p"])
 fig("Fig_v16_weights.png", 800)
 """)
@@ -328,7 +328,7 @@ md(r"""
 over-predicts the next. Every recalibrator below is fit on training seasons' out-of-fold predictions only.
 """)
 code(r"""
-show("DF_v16_recal.csv", cols=["test_season", "method", "observed", "mean_pred", "gap_pp", "auroc", "ece", "bad_deciles"])
+show("v16_recalibration.csv", cols=["test_season", "method", "observed", "mean_pred", "gap_pp", "auroc", "ece", "bad_deciles"])
 """)
 
 # ── 5 Powers ──
@@ -347,12 +347,12 @@ runner-clustered bootstrap; random intercepts via statsmodels' variational-Bayes
 """)
 code(r"""
 if RERUN: IQ.run_powers(1000)    # ~25 min
-S = pd.read_csv(IQ.res_path("DF_add_speed_suppression.csv"))
+S = pd.read_csv(IQ.res_path("study_speed_suppression.csv"))
 display(S[S.section == "model"][["model", "terms", "n", "beta_speed", "se", "ci_lo_cluster", "ci_hi_cluster", "auroc_oof", "max_vif"]].round(4))
 display(S[S.section == "mediation"][["model", "estimate", "ci_lo", "ci_hi"]].round(4))
 display(S[S.section == "random_effects"][["model", "beta_speed", "se", "re_sd_runner", "re_sd_pitcher"]].round(4))
-print("verdict:", json.loads(IQ.res_path("DF_add_meta.json").read_text())["verdict"])
-fig("Fig_add_speed_suppression.png", 760)
+print("verdict:", json.loads(IQ.res_path("study_powers_summary.json").read_text())["verdict"])
+fig("Fig_study_speed_suppression.png", 760)
 """)
 md(r"""
 ### "Speed is significant": true, and small, in every season (technical report §4.4)
@@ -365,9 +365,9 @@ with success rate. Then the power arithmetic: how large a gap a given number of 
 """)
 code(r"""
 if RERUN: IQ.run_speed()
-SP = show("DF_cmp_speed_by_season.csv", cols=["season", "attempts", "success", "speed_beta", "speed_p", "speed_swing_pp", "speed_auroc",
+SP = show("public_speed_by_season.csv", cols=["season", "attempts", "success", "speed_beta", "speed_p", "speed_swing_pp", "speed_auroc",
                                               "ground_swing_pp", "ground_auroc", "runner_seasons", "r_runner", "r_lo", "r_hi"]).set_index("season")
-fig("Fig_cmp_speed_by_season.png", 760)
+fig("Fig_public_speed_by_season.png", 760)
 from scipy.stats import norm
 z, p0 = norm.ppf(0.975) + norm.ppf(0.8), SP.loc["2023-26", "success"]
 for n in (30, 100, 500, 1000, 3000):
@@ -384,10 +384,10 @@ for a fair calibration test), their specifications refit here as their best case
 identical attempts, with runner-clustered confidence intervals.
 """)
 code(r"""
-show("DF_cmp_baselines.csv", cols=["family", "model", "auroc", "auroc_lo", "auroc_hi", "log_loss", "ece", "bad_deciles"])
-fig("Fig_cmp_baselines.png")
-fig("Fig_cmp_speed_vs_ground.png")
-show("DF_cmp_runner_level.csv")
+show("public_baselines.csv", cols=["family", "model", "auroc", "auroc_lo", "auroc_hi", "log_loss", "ece", "bad_deciles"])
+fig("Fig_public_baselines.png")
+fig("Fig_public_speed_vs_ground.png")
+show("public_runner_level.csv")
 """)
 
 # ── 7 delivery ──
@@ -410,20 +410,20 @@ because each extra 0.1 s of delivery buys the runner more ground — which is al
 """)
 code(r"""
 if RERUN: IQ.run_prepitch(); IQ.run_needle(); IQ.run_context()
-d = show("DF_add_delivery_beta.csv", cols=["model", "n", "beta_per_0p1s", "ci_lo", "ci_hi", "odds_mult_per_0p1s", "p"], query="model != '_summary'")
-ext = json.loads(IQ.res_path("DF_add_meta.json").read_text())["delivery"]
+d = show("study_delivery_time.csv", cols=["model", "n", "beta_per_0p1s", "ci_lo", "ci_hi", "odds_mult_per_0p1s", "p"], query="model != '_summary'")
+ext = json.loads(IQ.res_path("study_powers_summary.json").read_text())["delivery"]
 print(f"ground gained per +0.1 s of delivery: {ext['gain_per_0p1s']:+.2f} ft (SE {ext['gain_per_0p1s_se']:.2f})")
-fig("Fig_add_delivery_beta.png")
+fig("Fig_study_delivery_time.png")
 """)
 md(r"""
 **Before the pitch,** a runner has his speed, his lead at the first move, the catcher, and what he knows about the pitcher.
 Profiles from 2023 are scored on 2024–26 (seasons they never saw).
 """)
 code(r"""
-show("DF_add_prepitch.csv", cols=["sample", "model", "n", "auroc_oof", "auroc_gain", "gain_ci_lo", "gain_ci_hi"])
-show("DF_add_needle.csv", cols=["input", "alone_or_per_sd", "alone_auroc", "with_speed_gain", "all6_or_per_sd", "all6_swing_pp", "drop_one_loss"],
+show("study_pre_pitch_delivery.csv", cols=["sample", "model", "n", "auroc_oof", "auroc_gain", "gain_ci_lo", "gain_ci_hi"])
+show("study_pre_pitch_inputs.csv", cols=["input", "alone_or_per_sd", "alone_auroc", "with_speed_gain", "all6_or_per_sd", "all6_swing_pp", "drop_one_loss"],
      query="input != '_summary'")
-fig("Fig_add_needle.png")
+fig("Fig_study_pre_pitch_inputs.png")
 """)
 md(r"""
 **Who supplies the ground?** Jump speed = ground gained ÷ delivery time splits the runner's part from the pitcher's. Jump
@@ -431,10 +431,10 @@ speed contains ground gained, so it is only ever tested on a runner's *other* at
 """)
 code(r"""
 if RERUN: IQ.run_jump(); IQ.run_prior()
-show("DF_add_jump_tests.csv", cols=["test", "item", "value", "lo", "hi", "n", "gain"])
-fig("Fig_add_jump_tests.png")
-show("DF_add_prior_delivery.csv", cols=["sample", "model", "n", "auroc", "gain", "lo", "hi"])
-fig("Fig_add_prior_delivery.png")
+show("study_jump_tests.csv", cols=["test", "item", "value", "lo", "hi", "n", "gain"])
+fig("Fig_study_jump_tests.png")
+show("study_prior_delivery.csv", cols=["sample", "model", "n", "auroc", "gain", "lo", "hi"])
+fig("Fig_study_prior_delivery.png")
 """)
 
 # ── 8 decision ──
@@ -444,9 +444,9 @@ md(r"""
 Every attempt above is one a runner chose to make. The decision model scores every pitch with a runner on 1st and 2nd empty.
 """)
 code(r"""
-show("DF_v13_Attempt.csv")
-show("DF_v13_SelectionEffect.csv")
-fig("Fig_v13_Attempt.png", 640)
+show("v13_attempt_decision.csv")
+show("v13_selection_effect.csv")
+fig("Fig_v13_attempt_decision.png", 640)
 """)
 
 # ── summary ──

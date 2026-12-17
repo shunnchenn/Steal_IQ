@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
 """
 core.py — what every StealIQ module shares: paths, the output folders (shelves), the loaders for the per-season meta
-tables, and the few models and feature lists used by more than one part (the v16 pipeline, the published-model inputs,
-the pitch-type map, the v15 feature lists, calibration error). Nothing here writes results.
+tables, and the few models and helpers used by more than one part: the four-input calculator features, the v16
+pipeline, the published-model inputs, the pitch-type map, calibration error and the player-clustered bootstrap. The
+imports below are shared too, since the other modules start with `from core import *`. Nothing here writes results.
 """
 from __future__ import annotations
 import warnings; warnings.filterwarnings("ignore")
-import functools, io, json, sys, time
+import functools, io, json, sys, time  # noqa: F401
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import statsmodels.api as sm
-from scipy.stats import chi2
+import statsmodels.api as sm  # noqa: F401
+from scipy.special import expit  # noqa: F401
+from scipy.stats import chi2  # noqa: F401
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.isotonic import IsotonicRegression
-from sklearn.linear_model import LinearRegression, LogisticRegression
-from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_predict
-from sklearn.pipeline import Pipeline, make_pipeline
-from sklearn.preprocessing import SplineTransformer, StandardScaler
+from sklearn.isotonic import IsotonicRegression  # noqa: F401
+from sklearn.linear_model import LinearRegression, LogisticRegression  # noqa: F401
+from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score  # noqa: F401
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_predict  # noqa: F401
+from sklearn.pipeline import Pipeline, make_pipeline  # noqa: F401
+from sklearn.preprocessing import SplineTransformer, StandardScaler  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent                      # 2-Data-Analysis/
 INGEST = ROOT.parent / "1-Data-Ingestion" / "data"
@@ -31,12 +33,12 @@ WEBAPP = ROOT.parent / "5-Live-Webapp"                      # the live site's co
 
 # every output sits on one shelf, picked by its name prefix: results/<shelf>/ and figures/<shelf>/ here, or the live
 # site's own results/ and figures/ in 5-Live-Webapp/ for anything without a listed prefix
-SHELVES = {"DF_paper_": "1-Paper-GLMM", "Fig_paper_": "1-Paper-GLMM",          # the paper: success + decision GLMMs
-           "DF_v16_": "2-v16-Logistic", "Fig_v16_": "2-v16-Logistic",      # v16 pooled logistic (the previous best)
-           "DF_v12_": "3-Engines-v12-v13", "DF_v13_": "3-Engines-v12-v13", "Fig_v12_": "3-Engines-v12-v13",
+SHELVES = {"paper_": "1-Paper-GLMM", "Fig_paper_": "1-Paper-GLMM",          # the paper: success + decision GLMMs
+           "v16_": "2-v16-Logistic", "Fig_v16_": "2-v16-Logistic",      # v16 pooled logistic (the previous best)
+           "v12_": "3-Engines-v12-v13", "v13_": "3-Engines-v12-v13", "Fig_v12_": "3-Engines-v12-v13",
            "Fig_v13_": "3-Engines-v12-v13",
-           "DF_add_": "4-Studies", "Fig_add_": "4-Studies",                # Powers, delivery time, pre-pitch, jump speed
-           "DF_cmp_": "5-Public-Baselines", "Fig_cmp_": "5-Public-Baselines"}  # published models vs this project
+           "study_": "4-Studies", "Fig_study_": "4-Studies",                # Powers, delivery time, pre-pitch, jump speed
+           "public_": "5-Public-Baselines", "Fig_public_": "5-Public-Baselines"}  # published models vs this project
 INK, MUTED, SURF, GRID = "#0b0b0b", "#52514e", "#fcfcfb", "#ecebe7"   # figure palette
 
 
@@ -117,27 +119,6 @@ def timed_seasons(min_share: float = 0.95) -> list:
 
 
 # ════ Shared models and features (used by more than one of paper.py, research.py and 5-Live-Webapp/webapp.py) ════
-# ── per-attempt model: the ~11k-attempt SB-success AUC (the project's grain) ──
-# Confirms the thesis quantitatively: the per-pitch LEAD distances (which drive Burst)
-# predict whether an individual attempt succeeds. Heavy deps (xgboost/sklearn) are
-# imported lazily so the season model above never depends on them.
-# Only the two INDEPENDENT lead quantities: where he already was when the pitcher committed, and
-# how much he gained from there. lead_at_release_ft is deliberately EXCLUDED because it is their
-# exact sum (lead_at_release = lead_at_firstmove + gain_to_release, R^2 = 0.999895; the residual
-# caps at 0.1 ft, which is just the rounding granularity). Carrying all three gave VIFs of
-# 1,588 / 5,836 / 9,532 — harmless for XGBoost's predictions, but it split feature importance
-# arbitrarily across perfectly dependent columns, which made the importance chart unquotable.
-# Dropping it costs 0.0014 AUROC (inside noise) and buys an interpretable model.
-PA_LEAD_FEATS = ["lead_at_firstmove_ft", "gain_to_release_ft"]
-
-
-# jump_time is omitted: it is a second measurement of the same thing as sprint_speed (r = -0.59,
-# and bolts r = +0.71), which pushed sprint_speed to VIF 16.8. Dropping it takes max VIF to 6.6 AND
-# nudges AUROC up (0.7820 -> 0.7829), so nothing is traded away. jump_time is still carried in the
-# data and shown on the player card — it is only excluded as a MODEL feature.
-PA_RUNNER_FEATS = ["sprint_speed", "accel_gap", "primary_lead", "lead_gain", "bolts"]
-
-
 # ── the whiteboard model: 4 inputs, plain logistic regression ────────────────
 # Chosen by measurement, not taste. Every candidate spec was fit on the sample it could actually
 # ship on (recorded in the archived AUC_Roadmap):
@@ -189,7 +170,7 @@ def shipped_rows() -> pd.DataFrame:
     at = load_attempts()
     at = at[at["result"].isin(["SB", "CS"])].copy()
     at["y"] = (at["result"] == "SB").astype(int)
-    lb = pd.read_csv(res_path("DF_v15_leaderboard.csv"))[["runner_id", "season", "sprint_speed", "burst_ft"]]
+    lb = pd.read_csv(res_path("v15_leaderboard.csv"))[["runner_id", "season", "sprint_speed", "burst_ft"]]
     at = at.merge(lb, on=["runner_id", "season"], how="left")
     sp = pd.read_csv(RAW / "sprint_speed.csv")
     at = at.merge(sp, on=["runner_id", "season"], how="left")
@@ -203,6 +184,17 @@ def shipped_rows() -> pd.DataFrame:
 
 def ci(b, se):
     return b - 1.96 * se, b + 1.96 * se
+
+
+def cluster_bootstrap(clusters, n_boot: int = 1000, rng=0):
+    """Row positions for n_boot bootstrap resamples that draw whole players (every attempt of a runner, or of a
+    pitcher) with replacement, because one player's attempts are not independent of each other. `rng` is a seed, or a
+    numpy Generator the caller keeps drawing from. Rows whose player is missing are never drawn."""
+    clusters = np.asarray(clusters)
+    groups = pd.Series(clusters).groupby(clusters).indices
+    players, rng = np.array(list(groups)), np.random.default_rng(rng)
+    for _ in range(n_boot):
+        yield np.concatenate([groups[k] for k in rng.choice(players, len(players))])
 
 
 CONT = F4                                          # speed, first-move lead, ground gained, pop

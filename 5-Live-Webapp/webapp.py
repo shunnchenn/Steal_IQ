@@ -57,13 +57,8 @@ from core import *  # noqa: E402,F401,F403  (paths, loaders, shared models; see 
 #   - the honest year T -> T+1 tests (Net Bases forecasts next-year VOLUME best; Steal+
 #     forecasts next-year SKILL best; Burst is the most repeatable TECHNIQUE).
 #
-# Also fits the PER-ATTEMPT SB-success model (run_perattempt) on the ~11k individual
-# attempts — the grain that actually decides a steal — as the quantitative proof that the
-# per-pitch lead distances (which drive Burst) carry the signal (5-fold OOF AUC ~0.74).
-#
 # Reads the meta tables (attempts) and raw/Raw_Season.csv; writes 5-Live-Webapp/results/ (leaderboard, validation, reliability,
-# DF_success_model.csv, DF_perattempt_*.csv, v15_players.json) and 5-Live-Webapp/figures/, and syncs the site payload.
-# (the per-attempt XGBoost stage is skipped with a note if xgboost is absent)
+# success_model.csv, v15_players.json) and 5-Live-Webapp/figures/, and syncs the site payload.
 
 ERA_MIN    = 2023           # lead-tracking era start
 TEST_IDS   = [647304, 665742]   # Naylor, Soto — the two pipeline-test subjects
@@ -160,7 +155,7 @@ def ground_weights(coef_path: Path) -> tuple[float, float]:
     YoY 0.370 vs the gain-only 0.402) while making the season metric a direct reflection of what
     the per-pitch model actually weighs — which is the point of this change.
 
-    Reads the coefficients the calculator last fit (DF_success_model.csv for the modern era, the
+    Reads the coefficients the calculator last fit (success_model.csv for the modern era, the
     classic payload's success_model.coef for the classic one) rather than re-fitting here, so this
     has no import-time dependency on sklearn and no ordering dependency on run_success_model()
     having already run in THIS invocation — the coefficients are deterministic given fixed data
@@ -189,7 +184,7 @@ def load_era() -> pd.DataFrame:
     era["raw_succ"] = era["SB"] / era["sb_attempts"].clip(lower=1)
     era["net_sb"]   = (era["SB"] - era["CS"]).astype(int)
     av = A[A["result"].isin(["SB", "CS"])].copy()
-    w_lead, w_gain = ground_weights(res_path("DF_success_model.csv"))
+    w_lead, w_gain = ground_weights(res_path("success_model.csv"))
     av["_ground"] = w_lead * pd.to_numeric(av["lead_at_firstmove_ft"], errors="coerce") \
                   + w_gain * pd.to_numeric(av["gain_to_release_ft"], errors="coerce")
     g = (av.groupby(["runner_id", "season"])
@@ -316,11 +311,11 @@ def reliability_audit(full: pd.DataFrame, fit: dict) -> pd.DataFrame:
          round(float(2 * np.sqrt(n.median() * 0.79 * 0.21)), 2)),
     ]
     out = pd.DataFrame(rows, columns=["quantity", "value"])
-    out.to_csv(res_path("DF_v15_reliability.csv"), index=False)
+    out.to_csv(res_path("v15_reliability.csv"), index=False)
 
     ranked = full.assign(sd_chance=sd_chance, z=z).nlargest(8, "z")[
         ["player_name", "season", "sb_attempts", "steal_plus", "sd_chance", "z"]]
-    ranked.round(2).to_csv(res_path("DF_v15_reliability_top.csv"), index=False)
+    ranked.round(2).to_csv(res_path("v15_reliability_top.csv"), index=False)
     fig_reliability(full, sd_chance, z, true_var, noise_var, obs_var)
     return out
 
@@ -373,7 +368,7 @@ def fig_reliability(full, sd_chance, z, true_var, noise_var, obs_var):
              "Steal+ describes a season well (r = 0.64 with net steals) but forecasts the next one "
              "weakly.  Right: the two components sum to net bases with zero residual (< 1e-9).",
              ha="center", fontsize=8.6, color="#444")
-    fig.tight_layout(); fig.savefig(fig_path("Fig_v15_Reliability.png"), dpi=160, bbox_inches="tight")
+    fig.tight_layout(); fig.savefig(fig_path("Fig_v15_reliability.png"), dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -412,116 +407,6 @@ def build():
     full["jump_pct"]   = 100 - percentile_rank(full["jump_time"], era["jump_time"].dropna().values)
     full["ground_pct"] = percentile_rank(full["ground"], era["ground"].dropna().values)
     return full, fit, validate(full)
-
-
-PA_FRIENDLY = {"lead_at_firstmove_ft": "Lead at first move (ft)",
-               "gain_to_release_ft": "Ground gained to release (ft)",
-               "lead_at_release_ft": "Lead at release (ft)", "base_is_3b": "Stealing 3rd",
-               "sprint_speed": "Sprint speed", "jump_time": "Jump time", "accel_gap": "Accel gap",
-               "primary_lead": "Primary lead (career)", "lead_gain": "Lead gain (career)", "bolts": "Bolts"}
-
-
-def run_perattempt(seed: int = 42):
-    """Fit the per-attempt SB-success model on the tracked attempts (5-fold OOF AUC),
-    write the AUC + importance tables and their two figures. Needs xgboost + sklearn;
-    returns None (with a note) if they are unavailable rather than failing the run."""
-    try:
-        from sklearn.model_selection import StratifiedKFold
-        from sklearn.metrics import roc_auc_score
-        from xgboost import XGBClassifier
-        import matplotlib; matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError as e:
-        print(f"per-attempt model skipped (missing {e.name}); season metrics unaffected")
-        return None
-
-    df = load_attempts()
-    df = df[df["result"].isin(["SB", "CS"])].copy()
-    df["y"] = (df["result"] == "SB").astype(int)
-    df["base_is_3b"] = (df["base"].astype(str) == "3B").astype(int)
-
-    sssi = pd.read_csv(RAW / "DF_v7_SSSI.csv")
-    keep = ["runner_id", "season"] + [c for c in PA_RUNNER_FEATS if c in sssi.columns]
-    df = df.merge(sssi[keep].drop_duplicates(["runner_id", "season"]), on=["runner_id", "season"], how="left")
-    runner_cols = [c for c in PA_RUNNER_FEATS if c in df.columns]
-    feats = PA_LEAD_FEATS + ["base_is_3b"] + runner_cols
-    df[feats] = df[feats].apply(pd.to_numeric, errors="coerce")
-
-    y = df["y"].values
-    prior = float(df["y"].mean())
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
-
-    def xgb():
-        return XGBClassifier(n_estimators=500, max_depth=4, learning_rate=0.03, subsample=0.8,
-                             colsample_bytree=0.8, min_child_weight=5, reg_lambda=1.0,
-                             eval_metric="logloss", verbosity=0, random_state=seed, use_label_encoder=False)
-
-    def encode_map(idx, key, smoothing=20.0):
-        """Smoothed mean-target encoding learned from the rows in `idx`."""
-        stats = df.iloc[idx].groupby(key)["y"].agg(["sum", "count"])
-        return (stats["sum"] + prior * smoothing) / (stats["count"] + smoothing)
-
-    def apply_map(enc, idx, key):
-        return df.iloc[idx][key].map(enc).fillna(prior).values
-
-    def cv_auc(battery_keys=()):
-        """Pooled out-of-fold AUC. Battery tendency is target-encoded, and the TRAINING rows
-        are encoded with an inner K-fold so no row ever sees its own outcome. Encoding the
-        train rows from the same rows leaks the label into the feature: the model over-trusts
-        it in training, the clean val encoding then behaves differently, and AUC drops. The
-        leak is ~1/(n+smoothing) per row, so it is worst for sparsely-seen pitchers."""
-        oof = np.zeros(len(df))
-        for tr, va in cv.split(df, y):
-            Xtr, Xva = df.iloc[tr][feats].copy(), df.iloc[va][feats].copy()
-            for key in battery_keys:
-                col = key + "_enc"
-                inner_enc = np.full(len(tr), prior)
-                inner = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed + 1)
-                for i_tr, i_va in inner.split(df.iloc[tr], y[tr]):
-                    inner_enc[i_va] = apply_map(encode_map(tr[i_tr], key), tr[i_va], key)
-                Xtr[col] = inner_enc                                  # nested OOF -> no self-leak
-                Xva[col] = apply_map(encode_map(tr, key), va, key)    # val: encoded from full train
-            oof[va] = xgb().fit(Xtr.values, y[tr]).predict_proba(Xva.values)[:, 1]
-        return roc_auc_score(y, oof)
-
-    auc_leads   = cv_auc()                                        # leads + base + runner skill
-    auc_catcher = cv_auc(["catcher_id"])                          # + catcher tendency
-    auc_pitcher = cv_auc(["pitcher_id"])                          # + pitcher tendency
-    auc_full    = cv_auc(["catcher_id", "pitcher_id"])            # + both
-    pd.DataFrame([{"model": "per-attempt: leads+base+runner",            "auc": round(auc_leads, 4)},
-                  {"model": "per-attempt: + catcher (nested OOF)",       "auc": round(auc_catcher, 4)},
-                  {"model": "per-attempt: + pitcher (nested OOF)",       "auc": round(auc_pitcher, 4)},
-                  {"model": "per-attempt: + both battery (nested OOF)",  "auc": round(auc_full, 4)}]
-                 ).to_csv(res_path("DF_perattempt_AUC.csv"), index=False)
-
-    imp = (pd.DataFrame({"feature": feats, "importance": xgb().fit(df[feats].values, y).feature_importances_})
-           .sort_values("importance", ascending=False).reset_index(drop=True))
-    imp.to_csv(res_path("DF_perattempt_Importance.csv"), index=False)
-
-    fig, ax = plt.subplots(figsize=(7.6, 4.3))
-    labels = ["Leads +\nrunner skill", "+ catcher\ntendency", "+ pitcher\ntendency", "+ both"]
-    vals   = [auc_leads, auc_catcher, auc_pitcher, auc_full]
-    ax.bar(labels, vals, color=["#10B981", "#2F6FB0", "#9CA3AF", "#1F2D3D"], width=0.55)
-    ax.axhline(auc_leads, color="#10B981", lw=1, ls="--", zorder=0)
-    ax.set_ylabel("CV AUC (nested out-of-fold)"); ax.set_ylim(0.5, 0.82)
-    ax.set_title("Per-Attempt Model — leads carry most of it; the catcher adds the rest", fontsize=11.5)
-    for i, v in enumerate(vals):
-        ax.text(i, v + 0.005, f"{v:.3f}", ha="center", fontweight="bold", fontsize=11)
-    ax.text(0.5, -0.20, "Catchers are seen ~46 times each, so their tendency is estimable; pitchers a median of 6 times,\n"
-            "and the runner's lead already absorbs most of the pitcher's effect.",
-            transform=ax.transAxes, ha="center", va="top", fontsize=8, color="#555")
-    fig.tight_layout(); fig.savefig(fig_path("Fig_AUC.png"), dpi=160); plt.close(fig)
-
-    g = imp.iloc[::-1]
-    ax = plt.subplots(figsize=(7.6, 4.6))[1]
-    ax.barh([PA_FRIENDLY.get(f, f) for f in g["feature"]], g["importance"],
-            color=["#0EA5E9" if f in PA_LEAD_FEATS else "#1F2D3D" for f in g["feature"]])
-    ax.set_xlabel("XGBoost gain importance")
-    ax.set_title("Per-Attempt Model — what decides a steal (blue = per-pitch lead distances)", fontsize=11)
-    plt.tight_layout(); plt.savefig(fig_path("Fig_Importance.png"), dpi=160); plt.close()
-    print(f"per-attempt SB-success AUC (nested OOF): {auc_leads:.4f} leads+runner | "
-          f"{auc_catcher:.4f} +catcher | {auc_pitcher:.4f} +pitcher | {auc_full:.4f} +both, n={len(df)}")
-    return auc_leads, auc_full
 
 
 def fit_calibrator(oof: np.ndarray, y: np.ndarray) -> dict | None:
@@ -597,7 +482,7 @@ def run_success_model(seed: int = 42):
     catcher he is running on. Deliberately a plain logistic regression on RAW units — it also
     BEAT XGBoost on the same features (0.726 vs 0.722), so nothing is sacrificed for the
     simplicity — and the coefficients read directly as 'per ft/s', 'per foot' and 'per second'.
-    Writes 5-Live-Webapp/results/DF_success_model.csv and syncs the fit into docs/index.html."""
+    Writes 5-Live-Webapp/results/success_model.csv and syncs the fit into docs/index.html."""
     try:
         from sklearn.model_selection import StratifiedKFold, cross_val_predict
         from sklearn.linear_model import LogisticRegression
@@ -611,12 +496,12 @@ def run_success_model(seed: int = 42):
     at = load_attempts()
     at = at[at["result"].isin(["SB", "CS"])].copy()
     at["y"] = (at["result"] == "SB").astype(int)
-    lb = pd.read_csv(res_path("DF_v15_leaderboard.csv"))[["runner_id", "season", "sprint_speed", "burst_ft"]]
+    lb = pd.read_csv(res_path("v15_leaderboard.csv"))[["runner_id", "season", "sprint_speed", "burst_ft"]]
     at = at.merge(lb, on=["runner_id", "season"], how="left")
 
     # The leaderboard only holds the 408 QUALIFIED runner-seasons (>=10 attempts, gated upstream
-    # by the committed DF_v7_SSSI.csv), while the attempts table spans 1,079 — which used to drop
-    # 3,619 attempts (35%) out of the calculator. Fill the rest in: sprint speed from the full
+    # by the committed DF_v7_SSSI.csv), while the attempts table spans 1,079; joining on it alone would
+    # drop 3,619 attempts (35%) from the calculator. So the rest are filled in: sprint speed from the full
     # leaderboard, Burst recomputed from the leads already on disk against the same league line
     # fit_league() uses, so the definition is identical for everyone.
     sp_path = RAW / "sprint_speed.csv"
@@ -627,7 +512,7 @@ def run_success_model(seed: int = 42):
 
     meta = json.loads(res_path("v15_players.json").read_text(encoding="utf-8"))["meta"]
     b0, b1 = meta["ground_fit"]["b0"], meta["ground_fit"]["b1"]
-    w_lead, w_gain = ground_weights(res_path("DF_success_model.csv"))   # same blend load_era() used
+    w_lead, w_gain = ground_weights(res_path("success_model.csv"))   # same blend load_era() used
     gain = (w_lead * pd.to_numeric(at["lead_at_firstmove_ft"], errors="coerce")
             + w_gain * pd.to_numeric(at["gain_to_release_ft"], errors="coerce"))
     grp = at.assign(_g=gain).groupby(["runner_id", "season"])["_g"]
@@ -681,7 +566,7 @@ def run_success_model(seed: int = 42):
     calib = fit_calibrator(oof, y)
     # AUPRC is meaningless without its no-skill floor (= the base rate), and F1 at a fixed 0.5
     # is vacuous on a skewed target — report the floor and the tuned threshold explicitly.
-    from sklearn.metrics import average_precision_score, brier_score_loss, f1_score
+    from sklearn.metrics import average_precision_score, f1_score
     auprc = float(average_precision_score(y, oof))
     brier = float(brier_score_loss(y, oof))
     grid = np.linspace(0.05, 0.95, 91)
@@ -719,7 +604,7 @@ def run_success_model(seed: int = 42):
     rows += [{"term": f, "coefficient": round(v, 5), "odds_multiplier": round(float(np.exp(v)), 4)}
              for f, v in coefs.items()]
     rows.append({"term": "CV AUC (5-fold)", "coefficient": payload["auc"], "odds_multiplier": ""})
-    pd.DataFrame(rows).to_csv(res_path("DF_success_model.csv"), index=False)
+    pd.DataFrame(rows).to_csv(res_path("success_model.csv"), index=False)
 
     # keep the browser calculator locked to this fit — never let the two drift apart
     site = SITE
@@ -772,15 +657,15 @@ def fig_roc_calculator(y, oof, auc):
     ax.legend(fontsize=9, frameon=False, loc="lower right")
     ax.set_xlim(0, 1); ax.set_ylim(0, 1)
     for sp_ in ("top", "right"): ax.spines[sp_].set_visible(False)
-    fig.tight_layout(); fig.savefig(fig_path("Fig_ROC_Calculator.png"), dpi=160, bbox_inches="tight")
+    fig.tight_layout(); fig.savefig(fig_path("Fig_calculator_roc.png"), dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
 # ── the odds calculator: the paper's success model ──────────────────────────────────────────────────────────────
 # The calculator on the site runs the best predictor in the project: the paper's per-base success GLMM (paper.py,
-# DF_paper_forward_all.csv), refit here on every 2023-26 attempt. A browser cannot know a player's own effect, so it
+# paper_forward_test_all_models.csv), refit here on every 2023-26 attempt. A browser cannot know a player's own effect, so it
 # runs the fixed part, every runner, pitcher and catcher at average. The specification is whichever won the paper's
-# cross-validation (DF_paper_success_cv.csv); a new term needs one line in CALC_TERMS and no change to the page.
+# cross-validation (paper_success_cross_validation.csv); a new term needs one line in CALC_TERMS and no change to the page.
 # (run_success_model above still fits the v15 four-input model on 2023-26: its two lead weights define the leaderboard's
 # Ground and Burst. The 2015-22 era's calculator runs the same four inputs, fit on that era.)
 CALC_TERMS = {   # model term -> how the page computes it from what the reader sets:
@@ -791,7 +676,15 @@ CALC_TERMS = {   # model term -> how the page computes it from what the reader s
     "balls": dict(input="balls"), "strikes": dict(input="strikes"),
     "out1": dict(input="outs", eq=1), "out2": dict(input="outs", eq=2),
     "lhp": dict(input="p_throws", eq="L"), "rhb": dict(input="stand", eq="R"),
-    "brk": dict(input="pitch", eq="breaking"), "off": dict(input="pitch", eq="offspeed")}
+    "brk": dict(input="pitch", eq="breaking"), "off": dict(input="pitch", eq="offspeed"),
+    # the count, when the paper enters it as categories: "count" = "balls-strikes", derived on the page from the balls
+    # and strikes the reader sets (calcEta does the same)
+    "fc": dict(input="count", eq="3-2"),
+    # the pitch (v006): speed and height in their own units; in-zone and the pitchout corner derived from height and
+    # distance away, on the page as in paper.success_rows
+    "velo": dict(input="velo"), "hgt": dict(input="hgt"), "away": dict(input="away"),
+    "inzone": dict(input="inzone", eq=1), "pout": dict(input="pout", eq=1),
+    **{f"c{b}{s}": dict(input="count", eq=f"{b}-{s}") for b in range(4) for s in range(3) if (b, s) != (0, 0)}}
 
 
 def calc_eta(model: dict, inputs: pd.DataFrame) -> np.ndarray:
@@ -805,9 +698,9 @@ def calc_eta(model: dict, inputs: pd.DataFrame) -> np.ndarray:
 
 
 def check_page_formula(model: dict, inputs: pd.DataFrame, eta: np.ndarray) -> None:
-    """Run the page's own calcEta, cut from docs/index.html, in node on these rows and compare with Python."""
+    """Run the page's own calcEta (with its DERIVED inputs), cut from docs/index.html, in node on these rows and compare."""
     import re, shutil, subprocess
-    node, m = shutil.which("node"), re.search(r"function calcEta\(.*?\n}\n", SITE.read_text(encoding="utf-8"), re.S)
+    node, m = shutil.which("node"), re.search(r"const DERIVED = .*?\nfunction calcEta\(.*?\n}\n", SITE.read_text(encoding="utf-8"), re.S)
     if not (node and m):
         print("  (node or calcEta not found: the page's formula was not checked)")
         return
@@ -824,29 +717,30 @@ def run_calculator(n_boot: int = 500, seed: int = 0):
     """Ship the success GLMM's fixed part to the page: refit it per base on 2023-26, check that the page's formula
     reproduces the model on every attempt (in Python, then the page's own JavaScript in node), score the same model fit
     on 2023-25 on the paper's 2026 forward-test attempts, and write it into docs/index.html. Writes
-    5-Live-Webapp/results/DF_calculator.csv."""
-    from scipy.special import expit
+    5-Live-Webapp/results/calculator.csv."""
     from paper import GLMM, SUCCESS_SPECS, design, success_rows
-    need = [n for n in ("DF_paper_forward_all.csv", "DF_paper_success_cv.csv", "DF_paper_breakeven.csv") if not res_path(n).exists()]
+    need = [n for n in ("paper_forward_test_all_models.csv", "paper_success_cross_validation.csv", "paper_break_even.csv") if not res_path(n).exists()]
     if need:
         print(f"calculator skipped: {need} missing; run `python3 2-Data-Analysis/stealiq.py decide success` first")
         return None
-    F = pd.read_csv(res_path("DF_paper_forward_all.csv")).set_index("model")
-    S = pd.read_csv(res_path("DF_paper_success_cv.csv"))
+    F = pd.read_csv(res_path("paper_forward_test_all_models.csv")).set_index("model")
+    S = pd.read_csv(res_path("paper_success_cross_validation.csv"))
     spec = S[S.chosen].spec.iloc[0]; terms, name = SUCCESS_SPECS[spec], f"Success GLMM: {spec}"
     if F.auroc.idxmax() != name:
-        print(f"NOTE: the best model in DF_paper_forward_all.csv is {F.auroc.idxmax()!r}; the calculator runs {name!r}")
+        print(f"NOTE: the best model in paper_forward_test_all_models.csv is {F.auroc.idxmax()!r}; the calculator runs {name!r}")
     missing = [t for t in terms if t not in CALC_TERMS]
     if missing:
         raise KeyError(f"add {missing} to CALC_TERMS so the page can compute them")
-    BE = pd.read_csv(res_path("DF_paper_breakeven.csv"))
+    BE = pd.read_csv(res_path("paper_break_even.csv"))
     bases, scored, rows = {}, [], []
     for base in ["2B", "3B"]:
         a = success_rows(base)
         inputs = pd.DataFrame({"speed": a.speed_raw, "lead": a.lead_raw, "gain": a.gain_raw, "pop": a.pop_raw / 10,
                                "balls": a.balls_raw, "strikes": a.strikes_raw, "outs": a.outs_when_up,
                                "p_throws": a.p_throws, "stand": a.stand, "pitch": a.pitch_class})
-        centre = {c: float((a[c + "_raw"] - a[c]).iloc[0]) for c in ("speed", "lead", "pop", "balls", "strikes", "gain")}
+        inputs["count"] = inputs.balls.astype(int).astype(str) + "-" + inputs.strikes.astype(int).astype(str)
+        inputs = inputs.assign(velo=a.velo_raw, hgt=a.hgt_raw, away=a.away_raw, inzone=a.inzone, pout=a.pout)
+        centre = {c: float((a[c + "_raw"] - a[c]).iloc[0]) for c in ("speed", "lead", "pop", "balls", "strikes", "gain", "velo", "hgt", "away")}
         X, codes, _ = design(a, terms); m = GLMM(X, codes, a.y.values).fit()
         model = {"intercept": float(m.beta[0]), "terms": [
             {"term": t, "beta": float(b), **CALC_TERMS[t], **({} if "eq" in CALC_TERMS[t] else {"centre": centre[CALC_TERMS[t]["input"]]})}
@@ -857,7 +751,10 @@ def run_calculator(n_boot: int = 500, seed: int = 0):
         check_page_formula(model, inputs, eta)
         # sliders span every attempt; a squared term turns back up below its vertex, where few attempts are, so that
         # slider starts at the larger of the vertex and the 1st percentile and stops at the 99th
+        used = {u["input"] for u in model["terms"]}
         rng = {k: [float(inputs[k].min()), float(inputs[k].max()), float(inputs[k].median())] for k in ("speed", "lead", "gain", "pop")}
+        rng |= {k: [float(inputs[k].quantile(0.01)), float(inputs[k].quantile(0.99)), float(inputs[k].median())]   # the pitch:
+                for k in ("velo", "hgt", "away") if k in used}                                                    # the bulk, not wild pitches
         for t in model["terms"]:
             if t.get("power") == 2 and t["beta"] > 0:
                 lin = sum(u["beta"] for u in model["terms"] if u["input"] == t["input"] and "eq" not in u and u.get("power", 1) == 1)
@@ -878,21 +775,60 @@ def run_calculator(n_boot: int = 500, seed: int = 0):
     T = pd.concat(scored)
     C = T[T.arm.notna() & T.catcher_pop_2b.notna()].reset_index(drop=True)      # the paper's common rows
     y, p = C.y.values, C.p.values
-    grp = C.groupby("runner_id").indices; keys = np.array(list(grp)); r = np.random.default_rng(seed)
-    boots = [np.concatenate([grp[k] for k in r.choice(keys, len(keys))]) for _ in range(n_boot)]
-    b = [roc_auc_score(y[i], p[i]) for i in boots]
+    b = [roc_auc_score(y[i], p[i]) for i in cluster_bootstrap(C.runner_id, n_boot, seed)]
     test = {"auroc": round(float(roc_auc_score(y, p)), 4), "auroc_ci": [round(float(np.percentile(b, q)), 4) for q in (2.5, 97.5)],
             "n": int(len(y)), "mean_pred": round(float(p.mean()), 4), "observed": round(float(y.mean()), 4),
             "full_auroc": round(float(F.loc[name, "auroc"]), 4)}
     payload = {"kind": "glmm", "model": name, "fit": "2023-26", "test": test, "bases": bases}
     pd.DataFrame(rows + [dict(base="2026 forward test", term="AUROC (fixed part)", beta=test["auroc"])]).to_csv(
-        res_path("DF_calculator.csv"), index=False)
+        res_path("calculator.csv"), index=False)
     sync_site_payload(payload, "const CALC_MODEL = ")
     print(f"calculator: {name}, fixed part | 2026 forward test AUROC {test['auroc']:.4f} "
           f"(95% CI {test['auroc_ci'][0]:.4f}-{test['auroc_ci'][1]:.4f}) on {test['n']:,} attempts; with player effects "
           f"{test['full_auroc']:.4f}; mean prediction {test['mean_pred']:.3f} vs observed {test['observed']:.3f}")
     return payload
 
+
+
+# ── what made a runner's steals work: the success model's edge, split by skill ─────────────────────────────────
+# For each successful steal, every input's share of its log-odds edge over a league-average steal of that base
+# (beta x (input - base average), from the paper's success GLMM), plus the runner's own random effect: the skill the
+# measured inputs miss. Averaged over a runner-season's steals; only what helped is shown, as shares of his edge.
+DRIVERS = {"jump": ["gain", "gain2"], "speed": ["speed"], "lead": ["lead"],
+           "pitch": ["velo", "hgt", "away", "inzone", "pout", "brk", "off"], "catcher": ["pop"],
+           "situation": ["balls", "strikes", "out1", "out2", "lhp", "rhb", "fc"]}            # + "own": runner effect
+
+
+def run_drivers():
+    """Shares of each runner-season's steal edge by skill (DRIVERS + his own effect), added to the site payload's
+    players (field `drivers`) without refitting the leaderboard. Writes 5-Live-Webapp/results/steal_drivers.csv."""
+    from paper import success_rows
+    F = pd.read_csv(res_path("paper_success_fixed_effects.csv"))
+    U = pd.read_csv(res_path("paper_success_player_effects.csv")); U = U[U.group == "runner"]
+    parts = []
+    for base in ["2B", "3B"]:
+        a = success_rows(base); B = F[F.base == base].set_index("term").beta
+        u = U[U.base == base].set_index("id").effect
+        d = a.loc[a.y == 1, ["runner_id", "season"]].copy()                                # his successful steals
+        for k, terms in DRIVERS.items():
+            d[k] = sum(B[t] * (a.loc[a.y == 1, t] - a[t].mean()) for t in terms if t in B.index)
+        d["own"] = a.loc[a.y == 1, "runner_id"].map(u).fillna(0.0)
+        parts.append(d)
+    D = pd.concat(parts).groupby(["runner_id", "season"]).mean()                           # log-odds per steal
+    pos = D.clip(lower=0); share = pos.div(pos.sum(axis=1).replace(0, np.nan), axis=0)
+    share.round(4).reset_index().to_csv(res_path("steal_drivers.csv"), index=False)
+    payload = json.loads(res_path("v15_players.json").read_text(encoding="utf-8"))
+    for p in payload["players"]:
+        key = (p["id"], p["season"])
+        if key in share.index and share.loc[key].notna().all():
+            s = (100 * share.loc[key]).round().astype(int)
+            p["drivers"] = {k: int(v) for k, v in s.items() if v > 0}
+    res_path("v15_players.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    sync_site_payload(payload, "const PAYLOAD = ")
+    n = sum("drivers" in p for p in payload["players"])
+    print(f"steal drivers for {n} of {len(payload['players'])} runner-seasons; league mean shares "
+          + ", ".join(f"{k} {v:.0%}" for k, v in share.mean().items()))
+    return share
 
 def run_v15():
     full, fit, val = build()
@@ -901,8 +837,8 @@ def run_v15():
                "steal_plus", "steal_plus_pct", "burst_pct",
                "netspeed", "surplus", "sb_run_value"]
     full[lb_cols].sort_values("steal_plus", ascending=False).to_csv(
-        res_path("DF_v15_leaderboard.csv"), index=False)
-    val.to_csv(res_path("DF_v15_validation.csv"), index=False)
+        res_path("v15_leaderboard.csv"), index=False)
+    val.to_csv(res_path("v15_validation.csv"), index=False)
 
     league = fit["league"]
     payload = {
@@ -929,9 +865,9 @@ def run_v15():
     rel = reliability_audit(full, fit)
     print("\n=== HOW MUCH OF ONE SEASON'S Steal+ IS SIGNAL? ===")
     print(rel.to_string(index=False))
-    run_perattempt()
     run_success_model()
     run_calculator()
+    run_drivers()
     return full, val
 
 

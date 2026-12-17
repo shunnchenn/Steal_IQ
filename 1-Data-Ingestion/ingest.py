@@ -41,12 +41,12 @@ RAW, CACHE, META, DELIVERY = DATA / "raw", DATA / "cache", DATA / "meta", DATA /
 SITE_ASSETS = ROOT.parent / "docs" / "assets"               # the served copy (GitHub Pages)
 
 LEADS_DIR, DISC_DIR = CACHE / "leads_cache", CACHE / "discovery"
-PBP_DIR, OPPS_DIR = CACHE / "pbp_cache", CACHE / "pbp_opps_cache"
+PBP_DIR, OPPS_DIR, XCS_DIR = CACHE / "pbp_cache", CACHE / "pbp_opps_cache", CACHE / "xcs"
 SC_DIR, PI_DIR = CACHE / "statcast", CACHE / "pitch_index"
 HEADSHOTS, LOGOS = SITE_ASSETS / "headshots", SITE_ASSETS / "logos"
 
 ATTEMPTS, SEASONS = RAW / "Raw_Attempts.csv", RAW / "Raw_Season.csv"
-CONTEXT, OPPS = RAW / "Raw_Attempt_Context.csv", RAW / "Raw_Opportunities.csv.gz"
+CONTEXT, OPPS, XCS = RAW / "Raw_Attempt_Context.csv", RAW / "Raw_Opportunities.csv.gz", RAW / "Raw_Statcast_xCS.csv"
 PITCHES, PEOPLE, DOCS = RAW / "Raw_Statcast_Pitches.csv.gz", RAW / "people.csv", RAW / "statcast_csv_docs.csv"
 POPTIME, SPRINT, LEAGUE, TEAM_MAP = RAW / "poptime.csv", RAW / "sprint_speed.csv", RAW / "league_sb_rates.csv", RAW / "team_map.csv"
 SSSI, XSB = RAW / "DF_v7_SSSI.csv", RAW / "DF_v7_xSB_Outcome.csv"        # frozen legacy season features (v7)
@@ -64,7 +64,7 @@ STATS_URL = ("https://statsapi.mlb.com/api/v1/stats?stats=season&group=hitting"
              "&season={y}&gameType=R&playerPool=All&sortStat=stolenBases&order=desc&limit=3000")
 # `fields` shrinks playByPlay ~9x while keeping everything used. It is a FLAT key whitelist applied at every depth.
 PBP_URL = ("https://statsapi.mlb.com/api/v1/game/{pk}/playByPlay?fields="
-           "allPlays,playEvents,playId,details,type,code,count,balls,strikes,outs,"
+           "allPlays,playEvents,playId,details,type,code,count,balls,strikes,outs,disengagementNum,fromCatcher,"
            "about,inning,halfInning,matchup,pitchHand,batSide,result,awayScore,homeScore")
 PBP_OPPS_URL = ("https://statsapi.mlb.com/api/v1/game/{pk}/playByPlay?fields="
                 "allPlays,atBatIndex,about,inning,halfInning,playEvents,playId,isPitch,index,"
@@ -84,6 +84,11 @@ PEOPLE_URL = "https://statsapi.mlb.com/api/v1/people?personIds={ids}"
 DOCS_URL = "https://baseballsavant.mlb.com/csv-docs"
 VIDEO_URL = "https://baseballsavant.mlb.com/sporty-videos?playId={pid}"
 GAMEFEED_URL = "https://baseballsavant.mlb.com/gamefeed?gamePk={pk}"
+# Statcast's caught-stealing model, every attempt against one catcher (the catcher-throwing leaderboard's drawer)
+XCS_URL = "https://baseballsavant.mlb.com/leaderboard/services/catcher-throwing/{cid}?season_start={y0}&season_end={y1}&team="
+XCS_COLS = {"exp_cs": "xcs_exp_cs", "distance_to_target": "xcs_distance_at_plate_ft",
+            "start_distance_to_target": "xcs_distance_at_first_move_ft", "is_pitchout": "xcs_pitchout",
+            "is_sba_delayed": "xcs_delayed_steal"}
 
 LEADS_COLS = ["runner_id", "season", "date", "play_id", "pitcher_id", "pitcher_name",
               "catcher_id", "catcher_name", "fielder_name", "base", "result", "run_value",
@@ -397,20 +402,31 @@ def fetch_opportunities() -> None:
 
 def _game_context(pk: int) -> dict:
     """play_id -> pitch + situation for one game (cached). The count is the feed's POST-pitch count and score_diff
-    the END-of-plate-appearance score: both are kept for the record and must never be model inputs."""
+    the END-of-plate-appearance score: both are kept for the record and must never be model inputs. disengagements is
+    known before the pitch: the official count of the pitcher's pickoff attempts and step-offs so far in the plate
+    appearance (the feed's disengagementNum; a catcher's throw is not a disengagement)."""
     PBP_DIR.mkdir(parents=True, exist_ok=True)
     cache = PBP_DIR / f"{pk}.json"
     if cache.exists():
         try:
-            return json.loads(cache.read_text())
+            ctx = json.loads(cache.read_text())
+            if all("disengagements" in v for v in ctx.values()):       # caches written before disengagements: refetch
+                return ctx
         except Exception:
             pass
+    feed = get_json(PBP_URL.format(pk=pk))
+    if feed is None:                                                    # a failed fetch is not cached: retried next run
+        return {}
     ctx = {}
-    for play in (get_json(PBP_URL.format(pk=pk)) or {}).get("allPlays", []):
+    for play in feed.get("allPlays", []):
         ab, mu, res = play.get("about", {}), play.get("matchup", {}), play.get("result", {})
         half, away, home = ab.get("halfInning"), res.get("awayScore"), res.get("homeScore")
         diff = ((away - home) if half == "top" else (home - away)) if away is not None and home is not None else None
+        dis = 0
         for ev in play.get("playEvents", []):
+            det = ev.get("details", {}) or {}
+            if ev.get("type") in ("pickoff", "stepoff") and not det.get("fromCatcher"):
+                dis = det.get("disengagementNum") or dis + 1                # the feed's official count; +1 if absent
             pid = ev.get("playId")
             if not pid:
                 continue
@@ -419,7 +435,7 @@ def _game_context(pk: int) -> dict:
                         "bat_side_r": 1 if (mu.get("batSide", {}) or {}).get("code") == "R" else 0,
                         "pitch_code": ((ev.get("details", {}) or {}).get("type", {}) or {}).get("code"),
                         "balls": cnt.get("balls"), "strikes": cnt.get("strikes"), "outs": cnt.get("outs"),
-                        "inning": ab.get("inning"), "score_diff": diff}
+                        "inning": ab.get("inning"), "score_diff": diff, "disengagements": dis}
     cache.write_text(json.dumps(ctx, separators=(",", ":")))
     return ctx
 
@@ -427,16 +443,44 @@ def _game_context(pk: int) -> dict:
 def fetch_context() -> None:
     """Raw_Attempt_Context.csv — every attempt's pitch context, Savant play_id joined to the MLB play-by-play."""
     att = list(csv.DictReader(open(ATTEMPTS)))
+    from concurrent.futures import ThreadPoolExecutor
     pks = _schedule(sorted({r["date"][:10] for r in att if r.get("date")}), SCHED_URL)
     ctx = {}
-    for i, pk in enumerate(pks, 1):
-        ctx.update(_game_context(pk))
-        if i % 250 == 0:
-            print(f"  games {i}/{len(pks)}  ({len(ctx)} pitches indexed)")
-    cols = ["play_id", "is_lhp", "bat_side_r", "pitch_code", "balls", "strikes", "outs", "inning", "score_diff"]
+    with ThreadPoolExecutor(4) as ex:                                   # network-bound: four games in flight
+        for i, c in enumerate(ex.map(_game_context, pks), 1):
+            ctx.update(c)
+            if i % 250 == 0:
+                print(f"  games {i}/{len(pks)}  ({len(ctx)} pitches indexed)", flush=True)
+    cols = ["play_id", "is_lhp", "bat_side_r", "pitch_code", "balls", "strikes", "outs", "inning", "score_diff",
+            "disengagements"]
     rows = [{"play_id": r["play_id"], **{k: ctx[r["play_id"]].get(k) for k in cols[1:]}} for r in att if r.get("play_id") in ctx]
     write_rows(CONTEXT, rows, cols)
     print(f"[write] {CONTEXT.name}  ({len(rows)}/{len(att)} attempts matched, {100 * len(rows) / max(1, len(att)):.1f}%)")
+
+
+def fetch_xcs() -> None:
+    """Raw_Statcast_xCS.csv — Statcast's caught-stealing probability (exp_cs) for every tracked attempt, with the
+    runner's distance from the base at the first move and when the pitch crosses the plate, and the pitchout and
+    delayed-steal flags. One request per catcher covers every season of the attempts and both bases (cached per
+    catcher and season range, so a new season refetches)."""
+    from concurrent.futures import ThreadPoolExecutor
+    XCS_DIR.mkdir(parents=True, exist_ok=True)
+    att = pd.read_csv(ATTEMPTS, usecols=["catcher_id", "season"])
+    y0, y1 = int(att.season.min()), int(att.season.max())
+    def one(cid):
+        f = XCS_DIR / f"{cid}_{y0}_{y1}.json"
+        if not f.exists():
+            d = get_json(XCS_URL.format(cid=cid, y0=y0, y1=y1))
+            if d is None:
+                return []
+            f.write_text(json.dumps(d.get("data", []), separators=(",", ":")))
+        return json.loads(f.read_text())
+    cids = sorted(att.catcher_id.dropna().astype(int).unique())
+    with ThreadPoolExecutor(4) as ex:
+        rows = [r for rs in ex.map(one, cids) for r in rs]
+    x = pd.DataFrame(rows, columns=["play_id", *XCS_COLS]).drop_duplicates("play_id")
+    x.to_csv(XCS, index=False)
+    print(f"[write] {XCS.name}  ({len(x):,} attempts from {len(cids)} catchers)")
 
 
 # ── 5 Statcast: every Statcast column for every attempt pitch ────────────────
@@ -760,6 +804,16 @@ DERIVED = {
     "feed_strikes": ("MLB feed", "StatsAPI playByPlay", "Strikes AFTER the pitch. Not a pre-pitch input: use strikes."),
     "feed_outs": ("MLB feed", "StatsAPI playByPlay", "Outs on the pitch event (the caught-stealing out is recorded on a later event)."),
     "feed_inning": ("MLB feed", "StatsAPI playByPlay", "Inning."),
+    "feed_disengagements": ("MLB feed", "StatsAPI playByPlay", "Pickoff attempts and step-offs earlier in the plate "
+                            "appearance: the official count (disengagementNum; a catcher's throw does not count). Known before the pitch."),
+    "xcs_exp_cs": ("Statcast xCS", "Savant catcher-throwing", "Statcast's caught-stealing probability for the attempt, as of the "
+                   "pitch crossing the plate. 1 - exp_cs is its P(safe)."),
+    "xcs_distance_at_plate_ft": ("Statcast xCS", "Savant catcher-throwing", "Runner's distance from the target base when the "
+                                 "pitch crosses the plate (ft)."),
+    "xcs_distance_at_first_move_ft": ("Statcast xCS", "Savant catcher-throwing", "Runner's distance from the target base at "
+                                      "the pitcher's first move (ft)."),
+    "xcs_pitchout": ("Statcast xCS", "Savant catcher-throwing", "1 = the pitch was a pitchout."),
+    "xcs_delayed_steal": ("Statcast xCS", "Savant catcher-throwing", "1 = a delayed steal."),
     "feed_score_diff": ("MLB feed", "StatsAPI playByPlay", "Batting team's lead at the END of the plate appearance: can include "
                         "runs scored after the attempt. Never a model input; use bat_score - fld_score."),
     "attempt_idx": ("identity", "derived", "Row number in data/raw/Raw_Attempts.csv. Sorting on it restores the order the "
@@ -800,10 +854,12 @@ def build_meta() -> None:
     cvs = [pd.read_csv(f) for f in sorted(DELIVERY.glob("delivery_20[0-9][0-9].csv"))]
     cv = pd.concat(cvs).drop_duplicates("play_id") if cvs else pd.DataFrame(columns=["play_id"])
     cv = cv[["play_id"] + [c for c in CV_COLS if c in cv.columns]].rename(columns=CV_COLS)
+    xcs = pd.read_csv(XCS).rename(columns=XCS_COLS) if XCS.exists() else pd.DataFrame(columns=["play_id"])
 
     m = (att.merge(sc, on="play_id", how="left").merge(ctx, on="play_id", how="left")
             .merge(sp, on=["runner_id", "season"], how="left").merge(pop, on=["catcher_id", "season"], how="left")
-            .merge(season_names, on=["runner_id", "season"], how="left").merge(cv, on="play_id", how="left"))
+            .merge(season_names, on=["runner_id", "season"], how="left").merge(cv, on="play_id", how="left")
+            .merge(xcs, on="play_id", how="left"))
     assert len(m) == len(att) and m.attempt_idx.is_unique, "a join multiplied rows"
     m["runner_name"] = m.runner_id.map(people).fillna(m.pop("season_name"))
     m["batter_name"] = m.batter.map(people).fillna(m["player_name"])      # Statcast's player_name is the batter
@@ -866,7 +922,8 @@ def main():
     for name, hlp, start in [("poptime", "catcher pop time + arm", 2023), ("sprint", "full sprint-speed leaderboard", 2023),
                              ("league", "league SB/CS/games per season", 2015)]:
         p = sub.add_parser(name, help=hlp); p.add_argument("--start", type=int, default=start); p.add_argument("--end", type=int, default=2026)
-    sub.add_parser("context", help="per-pitch hand / count / situation for every attempt")
+    sub.add_parser("context", help="per-pitch hand / count / situation / disengagements for every attempt")
+    sub.add_parser("xcs", help="Statcast's caught-stealing probability for every attempt")
     sub.add_parser("opportunities", help="every pitch with a runner on 1B and 2B empty")
     sc = sub.add_parser("statcast", help="every Statcast column for every attempt pitch")
     sc.add_argument("--workers", type=int, default=3); sc.add_argument("--stop-at", default=None, help="HH:MM local")
@@ -895,7 +952,7 @@ def main():
     elif a.cmd == "build":
         build_season([int(y) for y in a.refresh.split(",")] if a.refresh else None); build_attempts()
     else:
-        {"context": fetch_context, "opportunities": fetch_opportunities, "people": fetch_people, "docs": fetch_docs,
+        {"context": fetch_context, "xcs": fetch_xcs, "opportunities": fetch_opportunities, "people": fetch_people, "docs": fetch_docs,
          "assets": fetch_assets, "meta": build_meta}[a.cmd]()
 
 
