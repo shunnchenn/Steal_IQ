@@ -11,14 +11,14 @@ outcome from everything measured through the release of the pitch (the most accu
 
 | Question | Answer (2023–2026, steals of second unless noted) | Source |
 |---|---|---|
-| How well can a steal be predicted? | Fit on 2023–25 and scored on 2026, the success model reaches **AUROC 0.791** (95% CI 0.772–0.808), ahead of v16 (0.782 tuned, 0.779 default) and the published specifications refit to the same data (0.602–0.612); sprint speed alone 0.551. From pre-pitch inputs only, the decision model reaches 0.629. | `results/1-Paper-GLMM/DF_paper_forward_all.csv` |
-| What is the bar? | Break-even success **69–71%** on steals of second (teams make 78–81%); on steals of third **69%** with one out but **91%** with two. | `results/1-Paper-GLMM/DF_paper_breakeven.csv` |
+| How well can a steal be predicted? | Fit on 2023–25 and scored on 2026, the success model reaches **AUROC 0.803** (95% CI 0.785–0.821), ahead of v16 (0.782 tuned, 0.779 default) and the published specifications refit to the same data (0.602–0.612); sprint speed alone 0.551. From pre-pitch inputs only, the decision model reaches 0.635. | `results/1-Paper-GLMM/paper_forward_test_all_models.csv` |
+| What is the bar? | Break-even success **69–71%** on steals of second (teams make 78–81%); on steals of third **69%** with one out but **91%** with two. | `results/1-Paper-GLMM/paper_break_even.csv` |
 | What decides a steal? | The ground gained during the delivery: success **61% → 96%** across its fifths, against **76% → 83%** across sprint speed. Speed decides *who runs*: the fastest fifth attempts 7× as often. | `figures/1-Paper-GLMM/Fig_paper_drivers.png` |
-| What does it take to be safe? | With one out, about **9.4 ft** of ground by release against an average catcher and **10.7 ft** against a quick one; 68% and 45% of attempts reach those. | `results/1-Paper-GLMM/DF_paper_ground.csv` |
-| Is speed significant? | Yes (3 of 4 seasons), and small: **+4.0 to +6.5 points** from slow to fast runners, AUROC 0.53–0.55. | `results/1-Paper-GLMM/DF_paper_speed_2b.csv` |
-| Who controls the running game? | Before the pitch, one SD of runner skill is worth **+4.4 points**, pitcher **+3.6**, catcher **+2.5** (pitcher and catcher together about as much as the runner); pitchers act mostly through the ground they allow and the pitch they throw. On steals of third no group's differences can yet be told apart from chance (every 95% interval reaches zero). | `results/1-Paper-GLMM/DF_paper_decision_variance.csv` |
-| Do the calls pay? | The decision model is calibrated on 2026 (slope **0.93**). The 18% of 2026 steals of second it would have held **lost 13 runs**; the attempts it would have sent **gained 116**. | `results/1-Paper-GLMM/DF_paper_decision_value.csv` |
-| Who to send in 2027? | **177 of 188** regular base stealers clear the one-out bar against an average battery, **87** against a battery one SD tougher. | `results/1-Paper-GLMM/DF_paper_greenlight.csv` |
+| What does it take to be safe? | With one out, about **9.0 ft** of ground by release against an average catcher and **10.3 ft** against a quick one; 74% and 51% of attempts reach those. | `results/1-Paper-GLMM/paper_ground.csv` |
+| Is speed significant? | Yes (3 of 4 seasons), and small: **+4.0 to +6.5 points** from slow to fast runners, AUROC 0.53–0.55. | `results/1-Paper-GLMM/paper_speed_second_base.csv` |
+| Who controls the running game? | Before the pitch, one SD of runner skill is worth **+4.4 points**, pitcher **+3.6**, catcher **+2.5** (pitcher and catcher together about as much as the runner); pitchers act mostly through the ground they allow and the pitch they throw. On steals of third no group's differences can yet be told apart from chance (every 95% interval reaches zero). | `results/1-Paper-GLMM/paper_decision_variance.csv` |
+| Do the calls pay? | The decision model is calibrated on 2026 (slope **0.93**). The 17% of 2026 steals of second it would have held **lost 22 runs**; the attempts it would have sent **gained 125**. | `results/1-Paper-GLMM/paper_decision_value.csv` |
+| Who to send in 2027? | **177 of 188** regular base stealers clear the one-out bar against an average battery, **87** against a battery one SD tougher. | `results/1-Paper-GLMM/paper_green_light.csv` |
 
 The full argument is the paper, `StealIQ_Paper.pdf`, with a figure-by-figure discussion, and a walkthrough notebook,
 `analysis.ipynb`. All three are built locally from the code (`2-Data-Analysis/build_paper.py`, `build_notebook.py`) and
@@ -76,10 +76,10 @@ The site updates when `docs/` is pushed. The video pipeline has its own environm
 
 - **The calculator** (`docs/`, built by `5-Live-Webapp/webapp.py`): the paper's per-base success model. P(safe) for a steal
   of second or third from sprint speed, the lead at the pitcher's first move, the ground gained by release, the catcher's
-  pop time, the pitch, the count, the outs and both hands, set against the break-even rate for the base and outs. It runs
+  pop time, the pitch's type, speed and location, the count, the outs and both hands, set against the break-even rate for the base and outs. It runs
   the model's fixed part, every player's own effect at average: fit on 2023–25 and scored on the 2026 attempts every
-  model can score, AUROC 0.789, against 0.791 with player effects and 0.782 for v16 tuned
-  (`5-Live-Webapp/results/DF_calculator.csv`, `DF_paper_forward_all.csv`). The 2015–22 era keeps the earlier four-input
+  model can score, AUROC 0.802, against 0.803 with player effects and 0.782 for v16 tuned
+  (`5-Live-Webapp/results/calculator.csv`, `paper_forward_test_all_models.csv`). The 2015–22 era keeps the earlier four-input
   logistic regression.
 - **The leaderboard**: **Steal+**, net bases above what an average runner of the same sprint speed would produce over the
   same attempts (speed-neutral; the best single answer to *who steals well*), and **Burst**, ground gained by release

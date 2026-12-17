@@ -39,7 +39,8 @@ baseballsavant.mlb.com/csv-docs) and lists the columns dropped.
 |---|---|---|---|
 | base table | Savant base-stealing drawer, per runner-season (`raw/Raw_Attempts.csv`) | `play_id` + `runner_id` | every row kept |
 | pitch | Savant Statcast search CSV, per game (`raw/Raw_Statcast_Pitches.csv.gz`) | `play_id` → (`game_pk`, `at_bat_number`, `pitch_number`) via the MLB feed | left join |
-| context | MLB StatsAPI play-by-play (`raw/Raw_Attempt_Context.csv`) | `play_id` | left join; columns prefixed `feed_` |
+| context | MLB StatsAPI play-by-play (`raw/Raw_Attempt_Context.csv`), incl. disengagements so far | `play_id` | left join; columns prefixed `feed_` |
+| Statcast xCS | Savant catcher-throwing drawer (`raw/Raw_Statcast_xCS.csv`) | `play_id` | left join; columns prefixed `xcs_` |
 | season traits | Savant sprint-speed and pop-time leaderboards | (`runner_id`, `season`), (`catcher_id`, `season`) | left join |
 | delivery time | `data/delivery/delivery_<season>.csv` (vision/delivery.py) | `play_id` | left join; columns prefixed `cv_` |
 | names | MLB StatsAPI people (`raw/people.csv`) | `runner_id`, `batter` | left join |
@@ -74,7 +75,8 @@ python3 1-Data-Ingestion/ingest.py sprint --end 2027                          # 
 python3 1-Data-Ingestion/ingest.py poptime --end 2027
 python3 1-Data-Ingestion/ingest.py league --end 2027
 python3 1-Data-Ingestion/ingest.py build --refresh 2027                       # Raw_Attempts.csv, Raw_Season.csv
-python3 1-Data-Ingestion/ingest.py context                                    # MLB-feed context per attempt
+python3 1-Data-Ingestion/ingest.py context                                    # MLB-feed context per attempt, disengagements
+python3 1-Data-Ingestion/ingest.py xcs                                        # Statcast's caught-stealing probability per attempt
 python3 1-Data-Ingestion/ingest.py statcast --stop-at 07:45                   # every Statcast field per attempt pitch
 python3 1-Data-Ingestion/ingest.py people
 python3 1-Data-Ingestion/ingest.py opportunities                              # decision-model denominator

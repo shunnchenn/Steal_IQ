@@ -4,6 +4,6 @@ v12 (success) and v13 (attempt decision): AUROC by feature block, validation spl
 
 | Figure | Used in |
 |---|---|
-| `Fig_v12_AUC.png` | notebook |
-| `Fig_v12_ROC.png` | — |
-| `Fig_v13_Attempt.png` | notebook; technical report (archived) |
+| `Fig_v12_auroc_by_block.png` | notebook |
+| `Fig_v12_roc_curve.png` | — |
+| `Fig_v13_attempt_decision.png` | notebook; technical report (archived) |

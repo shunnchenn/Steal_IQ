@@ -1,13 +1,13 @@
 # Stolen-base models: the literature, and how StealIQ compares
 
 The academic standard is Powers et al.'s mixed model, and it reproduces on this project's data: same weights, same
-2.5% deviance explained. Nearly everything that separates the paper's success model (AUROC 0.791) from it (0.603) is
+2.5% deviance explained. Nearly everything that separates the paper's success model (AUROC 0.803) from it (0.603) is
 one input it did not have, ground gained by release. The industry models (Statcast, TruMedia) use inputs we do not yet:
 pitch velocity, pitch location and pitchouts, and the runner's position when the pitch reaches the plate.
 
 Reviewed 7 October 2026, starting from the references of Powers et al. (arXiv 2601.15608 v2) and theirs. Every source
 was read at its own text, code or PDF. Numbers marked *ours* come from `python3 2-Data-Analysis/literature.py` and
-`results/1-Paper-GLMM/DF_paper_forward_all.csv`.
+`results/1-Paper-GLMM/paper_forward_test_all_models.csv`.
 
 ## 1. The field
 
@@ -58,12 +58,12 @@ Every model in log-odds per standard deviation of each input on our steals of se
 | Powers model, our data | 0.20 | 0.12 | arm −0.20 | — |
 | Pitcher's Dilemma | 0.31 | 0.22 | pop 0.08 | (jump speed 0.20) |
 | Whitney-Epstein et al. | 0.10 | 0.08 | pop 0.27 | — |
-| StealIQ decision GLMM | 0.20 | 0.13 | pop 0.29 | — |
+| StealIQ decision GLMM | 0.19 | 0.12 | pop 0.30 | — |
 | Powers model + ground gained | 0.27 | 0.38 | arm −0.28 | 1.29 |
-| StealIQ success GLMM | 0.33 | 0.46 | pop 0.46 | 1.67 |
+| StealIQ success GLMM | 0.37 | 0.48 | pop 0.47 | 1.74 |
 
 - The pre-pitch models agree, and the decision GLMM sits on Powers.
-- Ground gained is about 3.5 times the next input. Adding it triples speed's weight (0.12 to 0.38): slower runners gain
+- Ground gained is about 3.6 times the next input. Adding it triples speed's weight (0.12 to 0.38): slower runners gain
   more ground, so a model without it hides speed.
 - The pitcher effect is mostly ground. Loughin & Bargen found pitchers vary more than catchers (95% ranges 0.50–0.84
   against 0.59–0.79, about 0.42 and 0.25 on the log-odds scale); Powers find 0.36 (v1) and 0.30 (v2). With ground
@@ -80,26 +80,27 @@ Every model fit on 2023–25 and scored on the same 3,145 attempts of 2026:
 | Powers model, plain logistic (paper, Table 2) | 0.602 | 2.1% |
 | Powers model with player effects | 0.603 | 2.5% |
 | Pitcher's Dilemma model | 0.612 | 3.0% |
-| StealIQ decision GLMM | 0.629 | 3.8% |
+| StealIQ decision GLMM | 0.635 | 4.1% |
 | Powers model + ground gained | 0.765 | 13.6% |
 | v16 tuned | 0.782 | 17.3% |
-| StealIQ success GLMM | 0.791 | 17.9% |
+| StealIQ success GLMM (paper v006, with pitch speed and location) | 0.803 | 19.6% |
 
-Ground gained alone is worth +0.16 AUROC; curvature, pitch type, pop time to the base, game state and separate fits per
-base add the last +0.026. Player effects add nothing a season ahead (0.603 against 0.602), so the paper's Table 2
-comparison was fair.
+Ground gained alone is worth +0.16 AUROC; curvature, pitch type, pitch speed and location, pop time to the base, game
+state and separate fits per base add the last +0.038. Player effects add nothing a season ahead (0.603 against
+0.602), so the paper's Table 2 comparison was fair.
 
 ## 4. What is missing, in order
 
 1. Pitch velocity, location and pitchouts (Statcast, The Pitcher's Dilemma, TruMedia). The meta tables already hold
    `release_speed`, `plate_x`, `plate_z` and `zone`. The Dilemma's weights: −0.031 per mph; location zones −0.32 to
-   +0.56 depending on batter side.
+   +0.56 depending on batter side. **Adopted in paper v006 (9 October 2026):** the success GLMM reaches 0.803 on 2026
+   (log-loss 0.4295 to 0.4210; `results/4-Studies/study_pitch_location.csv`).
 2. The runner's position when the pitch reaches the plate, and his first step (Statcast, TruMedia). Not in our data;
    later in the play than release, so it grades attempts rather than making the call.
 3. Disengagements before the pitch (Powers, Price, the Dilemma's game): +0.84 and +1.54 log-odds on going after one and
    two in Powers. Savant's running-game leaderboard filters on them. Belongs in the decision model.
 4. A pre-pitch measure of the pitcher's hold (Threat, pitch flight time, release time). A pitcher's earlier delivery
-   times add +0.015 AUROC (95% CI +0.007 to +0.022) to a pre-pitch model (`results/4-Studies/DF_add_prior_delivery.csv`);
+   times add +0.015 AUROC (95% CI +0.007 to +0.022) to a pre-pitch model (`results/4-Studies/study_prior_delivery.csv`);
    the paper's decision model does not use them.
 5. A season term (Powers +0.26 for 2023 over 2022; the Dilemma +0.45 after 2023), for calibration: the calculator read
    79.8% for 2026 against 78.5% observed.
@@ -126,3 +127,39 @@ comparison was fair.
 - [The Pitcher's Dilemma](https://www.sloansportsconference.com/research-papers/the-pitchers-dilemma-a-game-theoretical-model-of-pickoffs-and-stolen-bases); [Whitney-Epstein et al. (2025)](https://wsb.wharton.upenn.edu/wp-content/uploads/2025/12/WHITNEY-EPSTEIN_Lead_Distance_Optimization.pdf); [Price (2026)](https://dash.harvard.edu/entities/publication/69bbabbc-7b57-4fd4-b179-39b2cd164fa7)
 - Statcast: [Caught Stealing Above Average](https://www.mlb.com/news/caught-stealing-above-average-stat-breakdown), [catcher throwing](https://baseballsavant.mlb.com/leaderboard/catcher-throwing), [pitcher running game](https://baseballsavant.mlb.com/leaderboard/pitcher-running-game)
 - [TruMedia expected stolen bases](https://baseball.help.trumedianetworks.com/baseball/expected-stolen-bases-model); [Baseball Prospectus SRAA / TRAA](https://www.baseballprospectus.com/news/article/28193/prospectus-feature-catching-up); [Clemens (2024)](https://blogs.fangraphs.com/breaking-even-is-for-suckers/)
+
+## Update, 10 October 2026: Statcast's own model, head to head
+
+On the same 3,127 attempts of 2026, the success GLMM (fit on 2023–25 only) against Statcast's caught-stealing model
+(1 − exp_cs, from Savant's catcher-throwing drawer): AUROC 0.802 against 0.788 (difference +0.014, 95% CI +0.002 to
++0.029) and log-loss 0.421 against 0.437 (CI of the difference 0.005 to 0.028), though Statcast freezes the play later
+(the pitch crossing the plate) and its model very likely saw 2026. Statcast is better calibrated (slope 1.02 against
+0.89). Disengagements so far, the official count from MLB's feed (30% of 2026 attempts followed one, 6.5% two or more),
+add nothing to the decision model (AUROC −0.001, CI −0.005 to +0.003): Powers et al.'s large effects are on whether the
+runner goes, not on whether he is safe. `results/4-Studies/study_statcast_caught_stealing.csv`, `study_disengagements.csv`.
+
+
+## Update, 17 December 2026: their Figure 5 on our data
+
+Powers et al. never test sprint speed with a correlation. Table 1 gives its weight with one standard error (0.18 ± 0.04 in
+the stolen-base model, so 4.5 standard errors from zero), and Figure 5 (right panel, §4.1) plots each runner's sprint
+speed against his combined effect: the speed weight times his speed plus his own random effect. The text says speed
+"explains 84% of the variance" in that effect. Rebuilt on our 10,234 steals of second with the refit of §2
+(`python3 2-Data-Analysis/literature.py`, part 4; `results/5-Public-Baselines/public_powers_runner_effects.csv`,
+`figures/5-Public-Baselines/Fig_public_powers_runner_effects.png`):
+
+| Runners | How many | Spread of their own effect | R² of combined effect on speed |
+|---|---|---|---|
+| All | 477 | 0.116 | 0.51 (theirs 0.84) |
+| 3-9 attempts | 189 | 0.069 | 0.72 |
+| 10-29 attempts | 176 | 0.119 | 0.46 |
+| 30+ attempts | 112 | 0.151 | 0.28 |
+
+- The R² measures how far the model shrinks each runner, more than how well speed predicts a steal. The model puts the
+  spread of runner skill at 0.276, but the runners' estimated effects spread only 0.116, because a runner with few
+  attempts is pulled toward the value his speed predicts. The fewer his attempts, the closer his dot sits to the line.
+- One attempt at a time, speed barely separates safe from out: the correlation is 0.05, the fastest tenth of runners is
+  safe about 85% of the time against about 77% for the slowest, and their own 20-fold check explains 2.5% of deviance.
+- Our R² is lower than theirs most likely because our speed weight is smaller (0.115 against 0.18) and four seasons give
+  more runners many attempts. Their code also gives runners with fewer than 10 plays one shared effect, which would put
+  those dots exactly on the line. Their per-runner effects are not public, so this is untested.

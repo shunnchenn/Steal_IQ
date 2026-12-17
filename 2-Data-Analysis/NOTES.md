@@ -3,11 +3,11 @@
 Not built yet. This is the design for a dashboard panel that answers "do faster runners steal more successfully?"
 with the sample size shown on screen, so a significant-but-small effect (the Powers et al. speed term) cannot be
 mistaken for a large one. The static version is `figures/1-Paper-GLMM/Fig_paper_speed.png` (steals of second, made by
-`stealiq.py paperfigs`) and the paper's §4.5; the pooled version is `figures/5-Public-Baselines/Fig_cmp_speed_by_season.png`.
+`stealiq.py paperfigs`) and the paper's §4.5; the pooled version is `figures/5-Public-Baselines/Fig_public_speed_by_season.png`.
 
 ## What the evidence says (the panel must make this visible, not just state it)
 
-From `results/5-Public-Baselines/DF_cmp_speed_by_season.csv`, made by `stealiq.py speed` on the shipped calculator's 12,165 rows:
+From `results/5-Public-Baselines/public_speed_by_season.csv`, made by `stealiq.py speed` on the shipped calculator's 12,165 rows:
 
 - Speed is **significant** pooled over 2023–26 (+0.12 log-odds per ft/s, p < 0.001), and in 3 of 4 single seasons.
 - Speed is **small**. From a 10th- to a 90th-percentile runner, the share safe rises 4–6 points; ground gained moves it 29–32.
@@ -55,7 +55,7 @@ From `results/5-Public-Baselines/DF_cmp_speed_by_season.csv`, made by `stealiq.p
 ## Caveats to print next to it
 
 - These are attempts actually made. The fastest speed quintile attempts about 7 times as often as the slowest
-  (4.8% of opportunities against 0.7%; `results/3-Engines-v12-v13/DF_v13_SelectionEffect.csv`, report §8), so success by speed is
+  (4.8% of opportunities against 0.7%; `results/3-Engines-v12-v13/v13_selection_effect.csv`, report §8), so success by speed is
   conditional on choosing to run. Show the attempt rate per opportunity (`Raw_Opportunities.csv.gz`)
   beside the success rate, to separate who runs from who succeeds.
 - Faster runners take less ground before release. With ground gained held fixed, speed is worth about three times more
@@ -68,7 +68,7 @@ From `results/5-Public-Baselines/DF_cmp_speed_by_season.csv`, made by `stealiq.p
 
 - Source columns in `1-Data-Ingestion/data/meta/meta_<season>.csv`: `season`, `runner_id`, `runner_name`,
   `runner_sprint_speed`, `base`, `result`, plus `video_url` for clicking through to a play.
-- The panel can start from `results/5-Public-Baselines/DF_cmp_speed_bins.csv`: per season × 0.5 ft/s bin, it holds attempts,
+- The panel can start from `results/5-Public-Baselines/public_speed_bins.csv`: per season × 0.5 ft/s bin, it holds attempts,
   SB, CS, runners and the Wilson CI.
 - The site runs without a server (GitHub Pages). Ship per-runner-season counts as a small JSON next to `v15_players.json`,
   and compute pooling, Wilson intervals, shrinkage and MDD in the browser. The counts are a few hundred rows a season.
